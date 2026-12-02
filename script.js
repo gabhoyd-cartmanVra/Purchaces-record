@@ -1181,6 +1181,7 @@ function renderFundingAndMetrics() {
     btn.className = "btn btn-primary";
     btn.textContent = t("btn_fund_week_amt", w.presupuesto_base);
   }
+  btn.classList.toggle("hidden", !isAdmin());
 
   // Recuadro 1: Presupuesto Semanal + Saldo Disponible Global (dentro del mismo recuadro)
   document.getElementById("kpi-budget-usdt").textContent = `$${formatNum(m.weekly_budget_usdt)} USDT`;
@@ -1957,6 +1958,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Fund / Unfund Week Toggle
   document.getElementById("btn-toggle-fund").addEventListener("click", async () => {
+    if (!isAdmin()) {
+      showToast(t("viewer_denied_toast"), "error");
+      return;
+    }
     if (!appState.weekData) return;
     const newFunded = !appState.weekData.budget_funded;
     try {

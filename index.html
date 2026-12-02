@@ -46,6 +46,8 @@
           </button>
         </div>
 
+        <span id="user-role-badge" class="badge hidden"></span>
+
         <button type="button" id="btn-logout" class="btn btn-secondary btn-sm hidden">
           🚪 <span data-i18n="nav_logout">Salir</span>
         </button>
@@ -68,8 +70,11 @@
 
         <form id="login-form">
           <div class="form-group">
-            <label class="form-label" for="login-username" data-i18n="login_user_lbl">Usuario</label>
-            <input type="text" id="login-username" class="form-input" value="Nextglobal" disabled />
+            <label class="form-label" for="login-username" data-i18n="login_user_lbl">Tipo de Usuario</label>
+            <select id="login-username" class="form-select">
+              <option value="admin" data-i18n="role_admin">🔑 Superusuario (Acceso Total)</option>
+              <option value="viewer" data-i18n="role_viewer">👁️ Observador (Solo Lectura)</option>
+            </select>
           </div>
 
           <div class="form-group">
@@ -77,12 +82,9 @@
             <input type="password" id="login-password" class="form-input" placeholder="Ingresa la clave de acceso..." data-i18n-placeholder="login_pass_ph" required autocomplete="current-password" />
           </div>
 
-          <div class="form-group" style="display: flex; align-items: center; gap: 8px;">
-            <input type="checkbox" id="login-remember" checked style="width: 16px; height: 16px; accent-color: var(--accent-primary);" />
-            <label for="login-remember" style="font-size: 0.82rem; color: var(--text-secondary); cursor: pointer;" data-i18n="login_remember">
-              Recordar sesión en este dispositivo (móvil / PC)
-            </label>
-          </div>
+          <p style="font-size: 0.78rem; color: var(--text-secondary); margin: 0 0 14px;" data-i18n="login_session_note">
+            🔒 Por seguridad, la sesión se cierra automáticamente al cerrar esta pestaña o navegador.
+          </p>
 
           <button type="submit" id="btn-login-submit" class="btn btn-primary btn-block">
             🔓 <span data-i18n="login_btn">Iniciar Sesión</span>
@@ -318,7 +320,7 @@
                 <th data-i18n="tbl_col_usdt">Monto (USDT)</th>
                 <th data-i18n="tbl_col_receipts">Comprobantes</th>
                 <th data-i18n="tbl_col_date">Fecha</th>
-                <th data-i18n="tbl_col_actions">Acciones</th>
+                <th id="summary-actions-th" data-i18n="tbl_col_actions">Acciones</th>
               </tr>
             </thead>
             <tbody id="summary-tbody"></tbody>

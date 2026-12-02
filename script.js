@@ -10,10 +10,16 @@
 const NG_SUPABASE_URL = "https://aswdqhmityjxyerblsfo.supabase.co";
 const NG_SUPABASE_KEY = "sb_publishable_zOQEgkqE7PcpsqTOFUWN2w_Om3JjrxJ";
 const STORAGE_BUCKET = "recibos";
-const DEFAULT_PASS = "Ng90071";
+const ADMIN_PASS = "nexxtsavings";
+const VIEWER_PASS = "Ng90071";
+
+// Clear any legacy persistent login from localStorage so closing the tab always ends the session
+localStorage.removeItem("nxt_authenticated");
+localStorage.removeItem("nxt_user_role");
 
 const appState = {
-  authenticated: localStorage.getItem("nxt_authenticated") === "true",
+  authenticated: sessionStorage.getItem("nxt_authenticated") === "true",
+  userRole: sessionStorage.getItem("nxt_user_role") || "viewer", // 'admin' | 'viewer'
   backendMode: "detecting", // 'fastapi' or 'supabase-direct'
   lang: localStorage.getItem("nxt_lang") || "es",
   realCurrentWeek: null,
@@ -30,6 +36,31 @@ const appState = {
   editCompressedFiles: [],
 };
 
+function isAdmin() {
+  return appState.authenticated && appState.userRole === "admin";
+}
+
+function parsePendingMeta(notes) {
+  if (!notes || typeof notes !== "string") return { purchased: false };
+  const trimmed = notes.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && parsed.status === "purchased") {
+        return {
+          purchased: true,
+          purchased_at: parsed.purchased_at || "",
+          week: parsed.week || null,
+          expense_id: parsed.expense_id || null,
+        };
+      }
+    } catch (_) {
+      // ignore invalid json
+    }
+  }
+  return { purchased: false };
+}
+
 // ==========================================================================
 // INTERNATIONALIZATION (i18n): EN & ES
 // ==========================================================================
@@ -41,11 +72,20 @@ const TRANSLATIONS = {
     sync_btn_title: "Sincronizar con Binance P2P",
     login_title: "🔒 Acceso al Sistema",
     login_subtitle: "Portal de Caja Chica y Presupuesto Semanal Nexxtglobal",
-    login_user_lbl: "Usuario",
+    login_user_lbl: "Tipo de Usuario",
+    role_admin: "🔑 Superusuario (Acceso Total)",
+    role_viewer: "👁️ Observador (Solo Lectura)",
     login_pass_lbl: "Contraseña",
     login_pass_ph: "Ingresa la clave de acceso...",
-    login_remember: "Recordar sesión en este dispositivo (móvil / PC)",
+    login_session_note: "🔒 Por seguridad, la sesión se cierra automáticamente al cerrar esta pestaña o navegador.",
     login_btn: "Iniciar Sesión",
+    role_badge_admin: "🔑 Superusuario",
+    role_badge_viewer: "👁️ Solo Lectura",
+    viewer_denied_toast: "Modo observador: no tienes permisos para modificar datos.",
+    purchased_section_title: "✅ Adquiridos / Comprados",
+    badge_purchased: "✅ Comprado",
+    already_purchased_toast: (name, dt, wk) =>
+      `ℹ️ "${name}" ya fue marcado como comprado${dt ? ` el ${dt}` : ""}${wk ? ` (Semana ${wk})` : ""}.`,
     pub_pending_title: "🛒 Lista de Compras Pendientes",
     pub_pending_sub: "Registra insumos o necesidades antes de entrar al sistema completo.",
     pub_pending_ph: "Insumo o necesidad (ej. Café, Papel, Marcadores)...",
@@ -61,7 +101,7 @@ const TRANSLATIONS = {
     week_caption_prefix: "Semana calendario actual: Semana",
     btn_sync_week: "Ir a Semana Actual",
     sb_pending_title: "🛒 Compras Pendientes",
-    sb_pending_sub: "Toca ⚡ para cargar al formulario de gasto",
+    sb_pending_sub: "Toca ⚡ para cargar al gasto y marcar como adquirido",
     sb_pending_ph: "Nuevo insumo pendiente...",
     funding_title_funded: (w, base) => `Semana ${w} fondeada (+$${formatNum(base)} USDT sumados al Saldo Disponible)`,
     funding_sub_funded: "El presupuesto semanal aprobado ya fue transferido y sumado al saldo disponible en caja.",
@@ -159,11 +199,20 @@ const TRANSLATIONS = {
     sync_btn_title: "Sync with Binance P2P",
     login_title: "🔒 System Access",
     login_subtitle: "Nexxtglobal Petty Cash & Weekly Budget Portal",
-    login_user_lbl: "Username",
+    login_user_lbl: "User Role",
+    role_admin: "🔑 Superuser (Full Access)",
+    role_viewer: "👁️ Viewer (Read-Only)",
     login_pass_lbl: "Password",
     login_pass_ph: "Enter access password...",
-    login_remember: "Remember session on this device (mobile / PC)",
+    login_session_note: "🔒 For security, your session closes automatically when you close this tab or browser.",
     login_btn: "Log In",
+    role_badge_admin: "🔑 Superuser",
+    role_badge_viewer: "👁️ Read-Only",
+    viewer_denied_toast: "Viewer mode: you do not have permission to modify data.",
+    purchased_section_title: "✅ Purchased / Acquired",
+    badge_purchased: "✅ Purchased",
+    already_purchased_toast: (name, dt, wk) =>
+      `ℹ️ "${name}" was already marked as purchased${dt ? ` on ${dt}` : ""}${wk ? ` (Week ${wk})` : ""}.`,
     pub_pending_title: "🛒 Pending Purchases List",
     pub_pending_sub: "Log items or needs before entering the full system.",
     pub_pending_ph: "Item or supply needed (e.g. Coffee, Paper, Markers)...",
@@ -179,7 +228,7 @@ const TRANSLATIONS = {
     week_caption_prefix: "Current Calendar Week: Week",
     btn_sync_week: "Go to Current Week",
     sb_pending_title: "🛒 Pending Purchases",
-    sb_pending_sub: "Tap ⚡ to load into expense form",
+    sb_pending_sub: "Tap ⚡ to load into expense & mark as purchased",
     sb_pending_ph: "New pending item...",
     funding_title_funded: (w, base) => `Week ${w} funded (+$${formatNum(base)} USDT added to Available Savings)`,
     funding_sub_funded: "The approved weekly budget has been transferred and credited to available cash.",
@@ -668,6 +717,23 @@ async function sbDeletePending(id) {
   );
 }
 
+async function sbMarkPendingPurchased(id, weekNum = null) {
+  const meta = {
+    status: "purchased",
+    purchased_at: todayDateStr(),
+    week: weekNum ? Number(weekNum) : null,
+  };
+  const res = await fetch(
+    `${NG_SUPABASE_URL}/rest/v1/pending_purchases?id=eq.${Number(id)}`,
+    {
+      method: "PATCH",
+      headers: sbHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ notes: JSON.stringify(meta) }),
+    }
+  );
+  if (!res.ok) throw new Error("Error actualizando estado de compra en Supabase.");
+}
+
 async function fetchLiveRateClient() {
   try {
     const res = await fetch("https://ve.dolarapi.com/v1/dolares/paralelo");
@@ -863,12 +929,14 @@ function renderAll() {
   const appView = document.getElementById("app-view");
   const logoutBtn = document.getElementById("btn-logout");
   const mobileNav = document.getElementById("mobile-bottom-nav");
+  const roleBadge = document.getElementById("user-role-badge");
 
   if (!appState.authenticated) {
     authView.classList.remove("hidden");
     appView.classList.add("hidden");
     logoutBtn.classList.add("hidden");
     mobileNav.classList.add("hidden");
+    if (roleBadge) roleBadge.classList.add("hidden");
     renderPendingLists();
     return;
   }
@@ -877,6 +945,8 @@ function renderAll() {
   appView.classList.remove("hidden");
   logoutBtn.classList.remove("hidden");
   mobileNav.classList.remove("hidden");
+
+  applyRolePermissions();
 
   document.getElementById("real-week-caption").textContent =
     `${t("week_caption_prefix")} ${appState.realCurrentWeek}`;
@@ -898,13 +968,65 @@ function renderAll() {
   updateLiveConversions();
 }
 
+function applyRolePermissions() {
+  const admin = isAdmin();
+  const roleBadge = document.getElementById("user-role-badge");
+  if (roleBadge) {
+    roleBadge.classList.remove("hidden", "badge-role-admin", "badge-role-viewer");
+    if (admin) {
+      roleBadge.classList.add("badge-role-admin");
+      roleBadge.textContent = t("role_badge_admin");
+    } else {
+      roleBadge.classList.add("badge-role-viewer");
+      roleBadge.textContent = t("role_badge_viewer");
+    }
+  }
+
+  const quickSyncBtn = document.getElementById("btn-quick-sync-rate");
+  if (quickSyncBtn) quickSyncBtn.classList.toggle("hidden", !admin);
+
+  const sbPendingForm = document.getElementById("sb-pending-form");
+  if (sbPendingForm) sbPendingForm.classList.toggle("hidden", !admin);
+
+  const fundBtn = document.getElementById("btn-toggle-fund");
+  if (fundBtn) fundBtn.classList.toggle("hidden", !admin);
+
+  const restrictedTabs = ["tab-record", "tab-edit", "tab-settings"];
+  document.querySelectorAll(".tab-btn, .mobile-nav-btn").forEach((btn) => {
+    if (restrictedTabs.includes(btn.dataset.tab)) {
+      btn.classList.toggle("hidden", !admin);
+    }
+  });
+
+  if (!admin) {
+    const activePanel = document.querySelector(".tab-panel:not(.hidden)");
+    if (!activePanel || restrictedTabs.includes(activePanel.id)) {
+      switchTab("tab-summary");
+    }
+  }
+
+  const actionsTh = document.getElementById("summary-actions-th");
+  if (actionsTh) actionsTh.classList.toggle("hidden", !admin);
+}
+
 function renderPendingLists() {
   const items = appState.pendingPurchases || [];
+  const activeItems = [];
+  const purchasedItems = [];
+  items.forEach((it) => {
+    const meta = parsePendingMeta(it.notes);
+    if (meta.purchased) {
+      purchasedItems.push({ ...it, _meta: meta });
+    } else {
+      activeItems.push(it);
+    }
+  });
+
   const pubCount = document.getElementById("pub-pending-count");
   const sbCount = document.getElementById("sb-pending-count");
   const pWord = appState.lang === "en" ? "pending" : "pendiente(s)";
-  if (pubCount) pubCount.textContent = `${items.length} ${pWord}`;
-  if (sbCount) sbCount.textContent = String(items.length);
+  if (pubCount) pubCount.textContent = `${activeItems.length} ${pWord}`;
+  if (sbCount) sbCount.textContent = String(activeItems.length);
 
   const buildBadge = (prio) => {
     if (prio === "High") return `<span class="badge badge-high">${t("prio_high")}</span>`;
@@ -912,17 +1034,25 @@ function renderPendingLists() {
     return `<span class="badge badge-medium">${t("prio_med")}</span>`;
   };
 
+  const formatPurchasedSub = (it) => {
+    const dt = it._meta.purchased_at || "";
+    const wk = it._meta.week
+      ? `${appState.lang === "en" ? "Wk" : "Sem."} ${it._meta.week}`
+      : "";
+    return [dt, wk].filter(Boolean).join(" · ");
+  };
+
   const pubContainer = document.getElementById("pub-pending-list");
   if (pubContainer) {
     if (items.length === 0) {
       pubContainer.innerHTML = `<div class="card-subtitle" style="padding:12px 0;">${appState.lang === "en" ? "No pending items logged." : "No hay insumos pendientes registrados."}</div>`;
     } else {
-      pubContainer.innerHTML = items
+      const activeHtml = activeItems
         .map(
           (it) => `
         <div class="pending-row">
           <div>
-            <div style="font-weight: 600; font-size: 0.9rem;">${escapeHtml(it.item)}</div>
+            <div class="pending-item-title" style="font-weight: 600; font-size: 0.9rem;">${escapeHtml(it.item)}</div>
             <div style="font-size: 0.74rem; color: var(--text-secondary);">${it.date_added || ""}</div>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
@@ -933,30 +1063,94 @@ function renderPendingLists() {
       `
         )
         .join("");
+
+      const purchasedHtml =
+        purchasedItems.length > 0
+          ? `<div class="pending-section-divider">${t("purchased_section_title")} (${purchasedItems.length})</div>` +
+            purchasedItems
+              .map(
+                (it) => `
+              <div class="pending-row is-purchased">
+                <div>
+                  <div class="pending-item-title" style="font-weight: 600; font-size: 0.88rem;">${escapeHtml(it.item)}</div>
+                  <div style="font-size: 0.72rem; color: var(--text-secondary);">${escapeHtml(formatPurchasedSub(it))}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span class="badge badge-purchased">${t("badge_purchased")}</span>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="handleDeletePending(${it.id})" title="${t("btn_delete_expense")}">🗑️</button>
+                </div>
+              </div>
+            `
+              )
+              .join("")
+          : "";
+
+      pubContainer.innerHTML =
+        (activeHtml ||
+          `<div class="card-subtitle" style="padding:8px 0;">${appState.lang === "en" ? "All items have been purchased." : "Todos los insumos han sido adquiridos."}</div>`) +
+        purchasedHtml;
     }
   }
 
   const sbContainer = document.getElementById("sb-pending-list");
   if (sbContainer) {
+    const admin = isAdmin();
     if (items.length === 0) {
       sbContainer.innerHTML = `<div class="card-subtitle">${appState.lang === "en" ? "No pending items." : "Sin insumos pendientes."}</div>`;
     } else {
-      sbContainer.innerHTML = items
+      const activeHtml = activeItems
         .map(
           (it) => `
         <div class="pending-row">
           <div style="min-width: 0; flex: 1;">
-            <div style="font-weight: 600; font-size: 0.85rem; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.item)}</div>
+            <div class="pending-item-title" style="font-weight: 600; font-size: 0.85rem; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.item)}</div>
             <div style="margin-top: 2px;">${buildBadge(it.priority)}</div>
           </div>
-          <div style="display:flex; align-items:center; gap:5px;">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="⚡">⚡</button>
-            <button type="button" class="btn btn-danger btn-sm" onclick="handleDeletePending(${it.id})" title="🗑️">🗑️</button>
-          </div>
+          ${
+            admin
+              ? `<div style="display:flex; align-items:center; gap:5px;">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="⚡">⚡</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="handleDeletePending(${it.id})" title="🗑️">🗑️</button>
+                </div>`
+              : ""
+          }
         </div>
       `
         )
         .join("");
+
+      const purchasedHtml =
+        purchasedItems.length > 0
+          ? `<div class="pending-section-divider">${t("purchased_section_title")} (${purchasedItems.length})</div>` +
+            purchasedItems
+              .map(
+                (it) => `
+              <div class="pending-row is-purchased">
+                <div style="min-width: 0; flex: 1;">
+                  <div class="pending-item-title" style="font-weight: 600; font-size: 0.83rem; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.item)}</div>
+                  <div style="margin-top: 3px; display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+                    <span class="badge badge-purchased">${t("badge_purchased")}</span>
+                    <span style="font-size:0.7rem; color:var(--text-secondary);">${escapeHtml(formatPurchasedSub(it))}</span>
+                  </div>
+                </div>
+                ${
+                  admin
+                    ? `<div style="display:flex; align-items:center; gap:5px;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="⚡">⚡</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="handleDeletePending(${it.id})" title="🗑️">🗑️</button>
+                      </div>`
+                    : ""
+                }
+              </div>
+            `
+              )
+              .join("")
+          : "";
+
+      sbContainer.innerHTML =
+        (activeHtml ||
+          `<div class="card-subtitle">${appState.lang === "en" ? "No pending items." : "Sin insumos pendientes."}</div>`) +
+        purchasedHtml;
     }
   }
 }
@@ -1076,12 +1270,16 @@ function renderSummaryTable() {
         <td class="mono" style="color: var(--accent-primary); font-weight: 600;">$${formatNum(pUsdt)} USDT</td>
         <td>${receiptsHtml}</td>
         <td style="font-size: 0.78rem; color: var(--text-secondary);">${escapeHtml(g.fecha || "")}</td>
-        <td>
-          <div style="display:flex; gap:6px;">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="jumpToEditExpense(${g.id})" title="${t("tab_edit")}">✏️</button>
-            <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteExpense(${g.id})" title="${t("btn_delete_expense")}">🗑️</button>
-          </div>
-        </td>
+        ${
+          isAdmin()
+            ? `<td>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="jumpToEditExpense(${g.id})" title="${t("tab_edit")}">✏️</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteExpense(${g.id})" title="${t("btn_delete_expense")}">🗑️</button>
+                </div>
+              </td>`
+            : ""
+        }
       </tr>
     `;
     })
@@ -1230,8 +1428,19 @@ window.openReceiptModal = function (fileRef, itemTitle) {
 };
 
 window.prefillExpenseFromPending = function (pendingId) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
   const item = appState.pendingPurchases.find((p) => Number(p.id) === Number(pendingId));
   if (!item) return;
+
+  const meta = parsePendingMeta(item.notes);
+  if (meta.purchased) {
+    showToast(t("already_purchased_toast", item.item, meta.purchased_at, meta.week));
+    return;
+  }
+
   document.getElementById("record-resolve-pending-idx").value = String(item.id);
   document.getElementById("resolving-pending-label").textContent = item.item;
   document.getElementById("resolving-pending-banner").classList.remove("hidden");
@@ -1242,6 +1451,10 @@ window.prefillExpenseFromPending = function (pendingId) {
 };
 
 window.jumpToEditExpense = function (expenseId) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
   const selectEl = document.getElementById("edit-select-expense");
   if (selectEl) {
     selectEl.value = String(expenseId);
@@ -1251,6 +1464,10 @@ window.jumpToEditExpense = function (expenseId) {
 };
 
 window.handleDeletePending = async function (pendingId) {
+  if (appState.authenticated && !isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
   try {
     if (appState.backendMode === "fastapi") {
       const res = await fetch(`/api/pending/${pendingId}`, { method: "DELETE" });
@@ -1638,38 +1855,48 @@ document.addEventListener("DOMContentLoaded", () => {
   // Login Form
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const selectedRole = (document.getElementById("login-username").value || "admin").trim();
     const pass = document.getElementById("login-password").value;
-    const remember = document.getElementById("login-remember").checked;
 
     try {
+      let resolvedRole = selectedRole;
       if (appState.backendMode === "fastapi") {
         const res = await fetch("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password: pass }),
+          body: JSON.stringify({ role: selectedRole, password: pass }),
         });
-        if (!res.ok) throw new Error("Contraseña incorrecta. Intenta de nuevo.");
-      } else if (pass !== DEFAULT_PASS) {
-        throw new Error("Contraseña incorrecta. Intenta de nuevo.");
+        if (!res.ok) throw new Error(t("toast_auth_err"));
+        const data = await res.json();
+        resolvedRole = data.role || selectedRole;
+      } else {
+        const expectedPass = selectedRole === "admin" ? ADMIN_PASS : VIEWER_PASS;
+        if (pass !== expectedPass) {
+          throw new Error(t("toast_auth_err"));
+        }
       }
 
       appState.authenticated = true;
-      if (remember) {
-        localStorage.setItem("nxt_authenticated", "true");
-      }
+      appState.userRole = resolvedRole;
+      sessionStorage.setItem("nxt_authenticated", "true");
+      sessionStorage.setItem("nxt_user_role", resolvedRole);
       document.getElementById("login-password").value = "";
-      showToast("✅ Bienvenido al portal Nextglobal.");
+      showToast(t("toast_login_ok"));
       renderAll();
     } catch (err) {
-      showToast(err.message || "Error de autenticación", "error");
+      showToast(err.message || t("toast_auth_err"), "error");
     }
   });
 
   // Logout
   document.getElementById("btn-logout").addEventListener("click", () => {
     appState.authenticated = false;
+    appState.userRole = "viewer";
+    sessionStorage.removeItem("nxt_authenticated");
+    sessionStorage.removeItem("nxt_user_role");
     localStorage.removeItem("nxt_authenticated");
-    showToast("Sesión cerrada.");
+    localStorage.removeItem("nxt_user_role");
+    showToast(t("toast_logout"));
     renderAll();
   });
 
@@ -1856,7 +2083,7 @@ document.addEventListener("DOMContentLoaded", () => {
           await sbAdjustGlobalBalance(-pUsdt);
 
           if (resolvePendingId !== "") {
-            await sbDeletePending(Number(resolvePendingId));
+            await sbMarkPendingPurchased(Number(resolvePendingId), appState.selectedWeek);
           }
         }
 

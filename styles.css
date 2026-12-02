@@ -777,6 +777,45 @@ table.data-table tr:hover td {
   border-radius: var(--radius-sm);
 }
 
+.pending-row.is-purchased {
+  background: rgba(16, 185, 129, 0.06);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.pending-row.is-purchased .pending-item-title {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.pending-section-divider {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin: 10px 0 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.badge-purchased {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.badge-role-admin {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.badge-role-viewer {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+
 /* ==========================================================================
    MODAL & TOAST NOTIFICATIONS
    ========================================================================== */

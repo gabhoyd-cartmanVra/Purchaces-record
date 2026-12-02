@@ -45,7 +45,10 @@ NG_SUPABASE_URL = os.environ.get(
 NG_SUPABASE_KEY = os.environ.get(
     "SUPABASE_KEY", "sb_publishable_zOQEgkqE7PcpsqTOFUWN2w_Om3JjrxJ"
 )
-NXT_ACCESS_PASSWORD = os.environ.get("NXT_PASSWORD", "Ng90071")
+NXT_ADMIN_PASSWORD = os.environ.get("NXT_ADMIN_PASSWORD", "nexxtsavings")
+NXT_VIEWER_PASSWORD = os.environ.get(
+    "NXT_VIEWER_PASSWORD", os.environ.get("NXT_PASSWORD", "Ng90071")
+)
 STORAGE_BUCKET = "recibos"
 
 
@@ -235,6 +238,28 @@ class SupabaseRelationalGateway:
     def delete_pending_by_id(self, pending_id: int) -> bool:
         url = f"{self.base_url}/rest/v1/pending_purchases?id=eq.{int(pending_id)}"
         res = requests.delete(url, headers=self._headers(), timeout=6)
+        return res.status_code in (200, 204)
+
+    def mark_pending_purchased(
+        self,
+        pending_id: int,
+        week_num: Optional[int] = None,
+        expense_id: Optional[int] = None,
+    ) -> bool:
+        url = f"{self.base_url}/rest/v1/pending_purchases?id=eq.{int(pending_id)}"
+        meta = {
+            "status": "purchased",
+            "purchased_at": datetime.now().strftime("%Y-%m-%d"),
+            "week": int(week_num) if week_num is not None else None,
+            "expense_id": int(expense_id) if expense_id is not None else None,
+        }
+        headers = self._headers({"Content-Type": "application/json"})
+        res = requests.patch(
+            url,
+            json={"notes": json.dumps(meta, ensure_ascii=False)},
+            headers=headers,
+            timeout=6,
+        )
         return res.status_code in (200, 204)
 
     # --- RECEIPT STORAGE (BUCKET recibos) ---
@@ -779,6 +804,7 @@ def generate_pdf_report(
 # ==============================================================================
 class LoginRequest(BaseModel):
     password: str
+    role: Optional[str] = None
 
 class PendingItemRequest(BaseModel):
     item: str
@@ -848,8 +874,18 @@ def api_get_state(week: Optional[int] = Query(default=None)):
 
 @app.post("/api/auth/login")
 def api_login(payload: LoginRequest):
-    if payload.password == NXT_ACCESS_PASSWORD:
-        return {"authenticated": True, "username": "Nextglobal"}
+    req_role = (payload.role or "").strip().lower()
+    if req_role == "admin":
+        if payload.password == NXT_ADMIN_PASSWORD:
+            return {"authenticated": True, "username": "Superusuario", "role": "admin"}
+    elif req_role == "viewer":
+        if payload.password == NXT_VIEWER_PASSWORD:
+            return {"authenticated": True, "username": "Observador", "role": "viewer"}
+    else:
+        if payload.password == NXT_ADMIN_PASSWORD:
+            return {"authenticated": True, "username": "Superusuario", "role": "admin"}
+        if payload.password == NXT_VIEWER_PASSWORD:
+            return {"authenticated": True, "username": "Observador", "role": "viewer"}
     raise HTTPException(
         status_code=401, detail="Contraseña incorrecta. Intenta nuevamente."
     )
@@ -898,6 +934,12 @@ def api_add_pending(payload: PendingItemRequest):
 @app.delete("/api/pending/{item_id}")
 def api_delete_pending(item_id: int):
     supabase_gw.delete_pending_by_id(item_id)
+    return {"ok": True, "pending_purchases": supabase_gw.list_pending()}
+
+
+@app.patch("/api/pending/{item_id}/purchase")
+def api_mark_pending_purchased(item_id: int, week: Optional[int] = Query(default=None)):
+    supabase_gw.mark_pending_purchased(item_id, week_num=week)
     return {"ok": True, "pending_purchases": supabase_gw.list_pending()}
 
 
@@ -1012,7 +1054,11 @@ def api_add_expense(
 
     if resolve_pending_id is not None:
         try:
-            supabase_gw.delete_pending_by_id(int(resolve_pending_id))
+            supabase_gw.mark_pending_purchased(
+                int(resolve_pending_id),
+                week_num=week_num,
+                expense_id=inserted.get("id"),
+            )
         except Exception:
             pass
 

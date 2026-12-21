@@ -49,3 +49,9 @@ create policy "Allow public access to inventory_logs"
   for all
   using (true)
   with check (true);
+
+-- Permisos explícitos para roles anon y authenticated (requerido en proyectos recientes de Supabase)
+grant select, insert, update, delete on table public.inventory to anon, authenticated;
+grant select, insert, update, delete on table public.inventory_logs to anon, authenticated;
+grant usage, select on sequence public.inventory_id_seq to anon, authenticated;
+grant usage, select on sequence public.inventory_logs_id_seq to anon, authenticated;

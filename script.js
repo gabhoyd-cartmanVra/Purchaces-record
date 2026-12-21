@@ -112,7 +112,7 @@ const TRANSLATIONS = {
     week_caption_prefix: "Semana calendario actual: Semana",
     btn_sync_week: "Ir a Semana Actual",
     sb_pending_title: "🛒 Compras Pendientes",
-    sb_pending_sub: "Toca ⚡ para cargar al gasto y marcar como adquirido",
+    sb_pending_sub: "Toca ✅ para cargar al gasto y marcar como adquirido",
     sb_pending_ph: "Nuevo insumo pendiente...",
     funding_title_funded: (w, base) => `Semana ${w} fondeada (+$${formatNum(base)} USDT sumados al Saldo Disponible)`,
     funding_sub_funded: "El presupuesto semanal aprobado ya fue transferido y sumado al saldo disponible en caja.",
@@ -266,7 +266,7 @@ const TRANSLATIONS = {
     week_caption_prefix: "Current Calendar Week: Week",
     btn_sync_week: "Go to Current Week",
     sb_pending_title: "🛒 Pending Purchases",
-    sb_pending_sub: "Tap ⚡ to load into expense & mark as purchased",
+    sb_pending_sub: "Tap ✅ to load into expense & mark as purchased",
     sb_pending_ph: "New pending item...",
     funding_title_funded: (w, base) => `Week ${w} funded (+$${formatNum(base)} USDT added to Available Savings)`,
     funding_sub_funded: "The approved weekly budget has been transferred and credited to available cash.",
@@ -1545,7 +1545,7 @@ function renderPendingLists() {
           ${
             admin
               ? `<div style="display:flex; align-items:center; gap:5px;">
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="⚡">⚡</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="✅">✅</button>
                   <button type="button" class="btn btn-danger btn-sm" onclick="handleDeletePending(${it.id})" title="🗑️">🗑️</button>
                 </div>`
               : ""
@@ -1572,7 +1572,7 @@ function renderPendingLists() {
                 ${
                   admin
                     ? `<div style="display:flex; align-items:center; gap:5px;">
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="⚡">⚡</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="✅">✅</button>
                         <button type="button" class="btn btn-danger btn-sm" onclick="handleDeletePending(${it.id})" title="🗑️">🗑️</button>
                       </div>`
                     : ""

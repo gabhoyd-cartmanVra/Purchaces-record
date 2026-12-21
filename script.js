@@ -162,6 +162,12 @@ const TRANSLATIONS = {
     stock_low: "⚠️ Bajo",
     stock_out: "🔴 Agotado",
     btn_restock_pending: "Reponer",
+    cat_drinks: "Bebidas",
+    cat_snacks: "Snacks",
+    cat_coffee: "Café / Cocina",
+    cat_office: "Oficina",
+    cat_cleaning: "Limpieza",
+    cat_general: "General",
     record_title: "📝 Registrar Compra / Gasto",
     record_sub: "Las fotos tomadas desde el celular se comprimen automáticamente antes de subir.",
     resolving_pending_msg: "🛒 Completando compra pendiente:",
@@ -316,6 +322,12 @@ const TRANSLATIONS = {
     stock_low: "⚠️ Low",
     stock_out: "🔴 Out",
     btn_restock_pending: "Restock",
+    cat_drinks: "Drinks",
+    cat_snacks: "Snacks",
+    cat_coffee: "Coffee / Kitchen",
+    cat_office: "Office",
+    cat_cleaning: "Cleaning",
+    cat_general: "General",
     record_title: "📝 Record Expense / Purchase",
     record_sub: "Photos taken from your smartphone are automatically compressed before upload.",
     resolving_pending_msg: "🛒 Resolving pending item:",
@@ -1367,10 +1379,21 @@ function renderInventoryTab() {
             .filter(Boolean)
             .join(" · ");
 
+          const catKeyMap = {
+            Bebidas: "cat_drinks",
+            Snacks: "cat_snacks",
+            "Café / Cocina": "cat_coffee",
+            Oficina: "cat_office",
+            Limpieza: "cat_cleaning",
+            General: "cat_general",
+          };
+          const catRaw = it.category || "General";
+          const catLabel = catKeyMap[catRaw] ? t(catKeyMap[catRaw]) : catRaw;
+
           return `
             <tr>
               <td style="font-weight:600;">${escapeHtml(it.name)}</td>
-              <td>${escapeHtml(it.category || "General")}</td>
+              <td>${escapeHtml(catLabel)}</td>
               <td class="mono" style="font-weight:700;">${qty} ${escapeHtml(it.unit || "u.")}</td>
               <td>${statusBadge}</td>
               <td style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(lastBuy || "—")}</td>

@@ -167,6 +167,7 @@ const TRANSLATIONS = {
     cat_coffee: "Café / Cocina",
     cat_office: "Oficina",
     cat_cleaning: "Limpieza",
+    cat_medicine: "Medicina",
     cat_general: "General",
     record_title: "📝 Registrar Compra / Gasto",
     record_sub: "Las fotos tomadas desde el celular se comprimen automáticamente antes de subir.",
@@ -327,6 +328,7 @@ const TRANSLATIONS = {
     cat_coffee: "Coffee / Kitchen",
     cat_office: "Office",
     cat_cleaning: "Cleaning",
+    cat_medicine: "Medicine",
     cat_general: "General",
     record_title: "📝 Record Expense / Purchase",
     record_sub: "Photos taken from your smartphone are automatically compressed before upload.",
@@ -416,7 +418,8 @@ function applyTranslations() {
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const k = el.getAttribute("data-i18n");
-    el.textContent = t(k);
+    const translated = t(k);
+    if (translated !== k) el.textContent = translated;
   });
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
     const k = el.getAttribute("data-i18n-placeholder");
@@ -1385,6 +1388,7 @@ function renderInventoryTab() {
             "Café / Cocina": "cat_coffee",
             Oficina: "cat_office",
             Limpieza: "cat_cleaning",
+            Medicina: "cat_medicine",
             General: "cat_general",
           };
           const catRaw = it.category || "General";

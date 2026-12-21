@@ -1012,15 +1012,26 @@ function applyRolePermissions() {
 function renderPendingLists() {
   const items = appState.pendingPurchases || [];
   const activeItems = [];
-  const purchasedItems = [];
+  const allPurchasedItems = [];
   items.forEach((it) => {
     const meta = parsePendingMeta(it.notes);
     if (meta.purchased) {
-      purchasedItems.push({ ...it, _meta: meta });
+      allPurchasedItems.push({ ...it, _meta: meta });
     } else {
       activeItems.push(it);
     }
   });
+
+  const targetSbWeek = Number(appState.selectedWeek || appState.realCurrentWeek || 0);
+  const targetPubWeek = Number(appState.realCurrentWeek || appState.selectedWeek || 0);
+
+  const sbPurchasedItems = targetSbWeek
+    ? allPurchasedItems.filter((it) => Number(it._meta.week) === targetSbWeek)
+    : allPurchasedItems;
+
+  const pubPurchasedItems = targetPubWeek
+    ? allPurchasedItems.filter((it) => Number(it._meta.week) === targetPubWeek)
+    : allPurchasedItems;
 
   const pubCount = document.getElementById("pub-pending-count");
   const sbCount = document.getElementById("sb-pending-count");
@@ -1042,9 +1053,16 @@ function renderPendingLists() {
     return [dt, wk].filter(Boolean).join(" · ");
   };
 
+  const purchasedDividerLabel = (weekNum, count) => {
+    const wkSuffix = weekNum
+      ? ` — ${appState.lang === "en" ? "Wk" : "Sem."} ${weekNum}`
+      : "";
+    return `${t("purchased_section_title")}${wkSuffix} (${count})`;
+  };
+
   const pubContainer = document.getElementById("pub-pending-list");
   if (pubContainer) {
-    if (items.length === 0) {
+    if (activeItems.length === 0 && pubPurchasedItems.length === 0) {
       pubContainer.innerHTML = `<div class="card-subtitle" style="padding:12px 0;">${appState.lang === "en" ? "No pending items logged." : "No hay insumos pendientes registrados."}</div>`;
     } else {
       const activeHtml = activeItems
@@ -1065,9 +1083,9 @@ function renderPendingLists() {
         .join("");
 
       const purchasedHtml =
-        purchasedItems.length > 0
-          ? `<div class="pending-section-divider">${t("purchased_section_title")} (${purchasedItems.length})</div>` +
-            purchasedItems
+        pubPurchasedItems.length > 0
+          ? `<div class="pending-section-divider">${purchasedDividerLabel(targetPubWeek, pubPurchasedItems.length)}</div>` +
+            pubPurchasedItems
               .map(
                 (it) => `
               <div class="pending-row is-purchased">
@@ -1095,7 +1113,7 @@ function renderPendingLists() {
   const sbContainer = document.getElementById("sb-pending-list");
   if (sbContainer) {
     const admin = isAdmin();
-    if (items.length === 0) {
+    if (activeItems.length === 0 && sbPurchasedItems.length === 0) {
       sbContainer.innerHTML = `<div class="card-subtitle">${appState.lang === "en" ? "No pending items." : "Sin insumos pendientes."}</div>`;
     } else {
       const activeHtml = activeItems
@@ -1120,9 +1138,9 @@ function renderPendingLists() {
         .join("");
 
       const purchasedHtml =
-        purchasedItems.length > 0
-          ? `<div class="pending-section-divider">${t("purchased_section_title")} (${purchasedItems.length})</div>` +
-            purchasedItems
+        sbPurchasedItems.length > 0
+          ? `<div class="pending-section-divider">${purchasedDividerLabel(targetSbWeek, sbPurchasedItems.length)}</div>` +
+            sbPurchasedItems
               .map(
                 (it) => `
               <div class="pending-row is-purchased">

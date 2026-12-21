@@ -262,6 +262,139 @@ class SupabaseRelationalGateway:
         )
         return res.status_code in (200, 204)
 
+    # --- INVENTORY & CONSUMPTION LOGS (TABLES inventory, inventory_logs) ---
+    def list_inventory(self) -> List[dict]:
+        try:
+            url = f"{self.base_url}/rest/v1/inventory?select=*&order=name.asc"
+            res = requests.get(url, headers=self._headers(), timeout=6)
+            if res.status_code == 200 and isinstance(res.json(), list):
+                return res.json()
+        except Exception:
+            pass
+        return []
+
+    def list_inventory_logs(self, limit: int = 40) -> List[dict]:
+        try:
+            url = f"{self.base_url}/rest/v1/inventory_logs?select=*&order=created_at.desc&limit={int(limit)}"
+            res = requests.get(url, headers=self._headers(), timeout=6)
+            if res.status_code == 200 and isinstance(res.json(), list):
+                return res.json()
+        except Exception:
+            pass
+        return []
+
+    def _insert_inventory_log(
+        self,
+        item_id: int,
+        item_name: str,
+        action: str,
+        qty: int,
+        user_name: str,
+        week_num: Optional[int] = None,
+    ) -> None:
+        url = f"{self.base_url}/rest/v1/inventory_logs"
+        headers = self._headers({"Content-Type": "application/json"})
+        payload = {
+            "item_id": int(item_id),
+            "item_name": item_name,
+            "action": action,
+            "qty": int(qty),
+            "user_name": user_name,
+            "week_num": int(week_num) if week_num is not None else None,
+        }
+        requests.post(url, json=payload, headers=headers, timeout=6)
+
+    def upsert_inventory_in(
+        self,
+        name: str,
+        qty: int,
+        category: str = "General",
+        unit: str = "unidad",
+        min_stock: int = 2,
+        user_name: str = "Superusuario",
+        week_num: Optional[int] = None,
+    ) -> dict:
+        clean_name = name.strip()
+        add_qty = max(1, int(qty))
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        existing_items = self.list_inventory()
+        match = next(
+            (it for it in existing_items if (it.get("name") or "").strip().lower() == clean_name.lower()),
+            None,
+        )
+        headers = self._headers(
+            {
+                "Content-Type": "application/json",
+                "Prefer": "return=representation",
+            }
+        )
+        if match:
+            new_qty = int(match.get("quantity") or 0) + add_qty
+            url = f"{self.base_url}/rest/v1/inventory?id=eq.{int(match['id'])}"
+            patch_payload = {
+                "quantity": new_qty,
+                "category": category or match.get("category") or "General",
+                "unit": unit or match.get("unit") or "unidad",
+                "min_stock": max(0, int(min_stock)),
+                "last_purchased_at": today_str,
+                "last_week": int(week_num) if week_num is not None else match.get("last_week"),
+            }
+            res = requests.patch(url, json=patch_payload, headers=headers, timeout=6)
+            if res.status_code in (200, 204):
+                row = res.json()[0] if res.status_code == 200 and res.json() else {**match, **patch_payload}
+                self._insert_inventory_log(row["id"], row["name"], "in", add_qty, user_name, week_num)
+                return row
+            raise HTTPException(status_code=500, detail="No se pudo actualizar el inventario.")
+
+        url = f"{self.base_url}/rest/v1/inventory"
+        payload = {
+            "name": clean_name,
+            "category": category or "General",
+            "unit": unit or "unidad",
+            "quantity": add_qty,
+            "min_stock": max(0, int(min_stock)),
+            "last_purchased_at": today_str,
+            "last_week": int(week_num) if week_num is not None else None,
+        }
+        res = requests.post(url, json=payload, headers=headers, timeout=6)
+        if res.status_code in (200, 201) and isinstance(res.json(), list) and res.json():
+            row = res.json()[0]
+            self._insert_inventory_log(row["id"], row["name"], "in", add_qty, user_name, week_num)
+            return row
+        raise HTTPException(status_code=500, detail="No se pudo guardar en inventory.")
+
+    def consume_inventory(
+        self,
+        item_id: int,
+        qty: int,
+        user_name: str,
+        week_num: Optional[int] = None,
+    ) -> dict:
+        take_qty = max(1, int(qty))
+        items = self.list_inventory()
+        target = next((it for it in items if int(it.get("id", -1)) == int(item_id)), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Producto no encontrado en el inventario.")
+        curr_qty = int(target.get("quantity") or 0)
+        if take_qty > curr_qty:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Stock insuficiente ({curr_qty} disponible).",
+            )
+        new_qty = curr_qty - take_qty
+        url = f"{self.base_url}/rest/v1/inventory?id=eq.{int(item_id)}"
+        headers = self._headers({"Content-Type": "application/json", "Prefer": "return=representation"})
+        res = requests.patch(url, json={"quantity": new_qty}, headers=headers, timeout=6)
+        if res.status_code in (200, 204):
+            self._insert_inventory_log(int(item_id), target["name"], "out", take_qty, user_name, week_num)
+            return {**target, "quantity": new_qty}
+        raise HTTPException(status_code=500, detail="No se pudo descontar del inventario.")
+
+    def delete_inventory_by_id(self, item_id: int) -> bool:
+        url = f"{self.base_url}/rest/v1/inventory?id=eq.{int(item_id)}"
+        res = requests.delete(url, headers=self._headers(), timeout=6)
+        return res.status_code in (200, 204)
+
     # --- RECEIPT STORAGE (BUCKET recibos) ---
     def upload_receipt(self, filename: str, raw_bytes: bytes) -> str:
         mime_type, _ = mimetypes.guess_type(filename)
@@ -823,6 +956,22 @@ class ManualRateRequest(BaseModel):
     rate: float
 
 
+class InventoryItemRequest(BaseModel):
+    name: str
+    category: str = "General"
+    unit: str = "unidad"
+    quantity: int = 1
+    min_stock: int = 2
+    week: Optional[int] = None
+
+
+class InventoryConsumeRequest(BaseModel):
+    item_id: int
+    qty: int = 1
+    user_name: str
+    week: Optional[int] = None
+
+
 # ==============================================================================
 # API ROUTES
 # ==============================================================================
@@ -869,6 +1018,8 @@ def api_get_state(week: Optional[int] = Query(default=None)):
             "global_available_ves": global_available_ves,
         },
         "pending_purchases": pending_list,
+        "inventory_items": supabase_gw.list_inventory(),
+        "inventory_logs": supabase_gw.list_inventory_logs(40),
     }
 
 
@@ -943,6 +1094,63 @@ def api_mark_pending_purchased(item_id: int, week: Optional[int] = Query(default
     return {"ok": True, "pending_purchases": supabase_gw.list_pending()}
 
 
+@app.get("/api/inventory")
+def api_list_inventory():
+    return {
+        "inventory_items": supabase_gw.list_inventory(),
+        "inventory_logs": supabase_gw.list_inventory_logs(40),
+    }
+
+
+@app.post("/api/inventory")
+def api_add_inventory(payload: InventoryItemRequest):
+    if not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Ingresa el nombre del producto.")
+    row = supabase_gw.upsert_inventory_in(
+        name=payload.name.strip(),
+        qty=payload.quantity,
+        category=payload.category,
+        unit=payload.unit,
+        min_stock=payload.min_stock,
+        user_name="Superusuario",
+        week_num=payload.week,
+    )
+    return {
+        "ok": True,
+        "item": row,
+        "inventory_items": supabase_gw.list_inventory(),
+        "inventory_logs": supabase_gw.list_inventory_logs(40),
+    }
+
+
+@app.post("/api/inventory/consume")
+def api_consume_inventory(payload: InventoryConsumeRequest):
+    if not payload.user_name.strip():
+        raise HTTPException(status_code=400, detail="Selecciona un usuario.")
+    row = supabase_gw.consume_inventory(
+        item_id=payload.item_id,
+        qty=payload.qty,
+        user_name=payload.user_name.strip(),
+        week_num=payload.week,
+    )
+    return {
+        "ok": True,
+        "item": row,
+        "inventory_items": supabase_gw.list_inventory(),
+        "inventory_logs": supabase_gw.list_inventory_logs(40),
+    }
+
+
+@app.delete("/api/inventory/{item_id}")
+def api_delete_inventory(item_id: int):
+    supabase_gw.delete_inventory_by_id(item_id)
+    return {
+        "ok": True,
+        "inventory_items": supabase_gw.list_inventory(),
+        "inventory_logs": supabase_gw.list_inventory_logs(40),
+    }
+
+
 @app.post("/api/week/{week_num}/fund")
 def api_fund_week(week_num: int, payload: FundWeekRequest):
     rate = float(get_active_rate()["rate"])
@@ -1015,6 +1223,10 @@ def api_add_expense(
     producto: str = Form(...),
     precio: float = Form(...),
     resolve_pending_id: Optional[int] = Form(default=None),
+    add_to_inventory: bool = Form(default=False),
+    inv_qty: int = Form(default=1),
+    inv_min: int = Form(default=2),
+    inv_category: str = Form(default="General"),
     receipts: List[UploadFile] = File(default=[]),
 ):
     clean_name = producto.strip()
@@ -1058,6 +1270,19 @@ def api_add_expense(
                 int(resolve_pending_id),
                 week_num=week_num,
                 expense_id=inserted.get("id"),
+            )
+        except Exception:
+            pass
+
+    if add_to_inventory:
+        try:
+            supabase_gw.upsert_inventory_in(
+                name=clean_name,
+                qty=max(1, int(inv_qty)),
+                category=inv_category or "General",
+                min_stock=max(0, int(inv_min)),
+                user_name="Superusuario",
+                week_num=week_num,
             )
         except Exception:
             pass

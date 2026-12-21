@@ -12,6 +12,15 @@ const NG_SUPABASE_KEY = "sb_publishable_zOQEgkqE7PcpsqTOFUWN2w_Om3JjrxJ";
 const STORAGE_BUCKET = "recibos";
 const ADMIN_PASS = "nexxtsavings";
 const VIEWER_PASS = "Ng90071";
+const INVENTORY_USERS = [
+  "Brhainer",
+  "Samuel",
+  "Carlos",
+  "Kristian",
+  "Orlando",
+  "Gabriel",
+  "Sherilyn",
+];
 
 // Clear any legacy persistent login from localStorage so closing the tab always ends the session
 localStorage.removeItem("nxt_authenticated");
@@ -32,6 +41,8 @@ const appState = {
   weekData: null,
   metrics: null,
   pendingPurchases: [],
+  inventoryItems: [],
+  inventoryLogs: [],
   recordCompressedFiles: [],
   editCompressedFiles: [],
 };
@@ -118,12 +129,39 @@ const TRANSLATIONS = {
     kpi_rem_funded: "✅ Presupuesto semanal fondeado y activo",
     tab_record: "📝 Registrar Gasto",
     tab_summary: "📊 Historial y PDF",
+    tab_inventory: "📦 Inventario",
     tab_edit: "✏️ Editar Gasto",
     tab_settings: "⚙️ Ajustes y Tasa",
     nav_m_record: "Registrar",
     nav_m_summary: "Historial/PDF",
+    nav_m_inventory: "Inventario",
     nav_m_edit: "Editar",
     nav_m_settings: "Ajustes",
+    pub_consume_title: "🥤 Registrar Consumo / Inventario Rápido",
+    pub_consume_sub: "Selecciona tu nombre y el producto que tomaste para descontarlo automáticamente del inventario.",
+    lbl_inv_user: "Usuario",
+    lbl_inv_item: "Producto",
+    lbl_inv_qty: "Cantidad",
+    lbl_inv_qty_buy: "Cantidad comprada",
+    lbl_inv_min: "Alerta stock bajo",
+    lbl_inv_min_short: "Mínimo",
+    lbl_inv_unit: "Unidad",
+    lbl_inv_category: "Categoría",
+    lbl_add_to_inv: "📦 Sumar este producto al inventario",
+    btn_log_consumption: "Registrar Consumo",
+    inv_title: "📦 Inventario y Consumos",
+    inv_sub: "Controla el stock disponible, alertas de reposición y quién consume cada insumo.",
+    inv_add_title: "➕ Agregar o Reponer Insumo Manualmente",
+    empty_inv: "No hay productos registrados en el inventario todavía.",
+    tbl_col_stock: "Stock",
+    tbl_col_status: "Estado",
+    tbl_col_last_buy: "Última Compra",
+    inv_logs_title: "📋 Historial de Consumos y Entradas",
+    inv_logs_only_week: "Filtrar por semana seleccionada",
+    stock_ok: "✅ OK",
+    stock_low: "⚠️ Bajo",
+    stock_out: "🔴 Agotado",
+    btn_restock_pending: "Reponer",
     record_title: "📝 Registrar Compra / Gasto",
     record_sub: "Las fotos tomadas desde el celular se comprimen automáticamente antes de subir.",
     resolving_pending_msg: "🛒 Completando compra pendiente:",
@@ -245,12 +283,39 @@ const TRANSLATIONS = {
     kpi_rem_funded: "✅ Weekly budget funded and active",
     tab_record: "📝 Record Expense",
     tab_summary: "📊 History & PDF",
+    tab_inventory: "📦 Inventory",
     tab_edit: "✏️ Edit Expense",
     tab_settings: "⚙️ Settings & Rate",
     nav_m_record: "Record",
     nav_m_summary: "History/PDF",
+    nav_m_inventory: "Inventory",
     nav_m_edit: "Edit",
     nav_m_settings: "Settings",
+    pub_consume_title: "🥤 Log Consumption / Quick Inventory",
+    pub_consume_sub: "Select your name and the item you took to deduct it automatically from inventory.",
+    lbl_inv_user: "User",
+    lbl_inv_item: "Product",
+    lbl_inv_qty: "Quantity",
+    lbl_inv_qty_buy: "Quantity bought",
+    lbl_inv_min: "Low stock alert",
+    lbl_inv_min_short: "Min",
+    lbl_inv_unit: "Unit",
+    lbl_inv_category: "Category",
+    lbl_add_to_inv: "📦 Add this product to inventory",
+    btn_log_consumption: "Log Consumption",
+    inv_title: "📦 Inventory & Consumption",
+    inv_sub: "Track available stock, restock alerts, and who consumes each supply.",
+    inv_add_title: "➕ Manually Add or Restock Item",
+    empty_inv: "No items registered in inventory yet.",
+    tbl_col_stock: "Stock",
+    tbl_col_status: "Status",
+    tbl_col_last_buy: "Last Purchased",
+    inv_logs_title: "📋 Consumption & Restock History",
+    inv_logs_only_week: "Filter by selected week",
+    stock_ok: "✅ OK",
+    stock_low: "⚠️ Low",
+    stock_out: "🔴 Out",
+    btn_restock_pending: "Restock",
     record_title: "📝 Record Expense / Purchase",
     record_sub: "Photos taken from your smartphone are automatically compressed before upload.",
     resolving_pending_msg: "🛒 Resolving pending item:",
@@ -734,6 +799,169 @@ async function sbMarkPendingPurchased(id, weekNum = null) {
   if (!res.ok) throw new Error("Error actualizando estado de compra en Supabase.");
 }
 
+async function sbListInventory() {
+  try {
+    const res = await fetch(
+      `${NG_SUPABASE_URL}/rest/v1/inventory?select=*&order=name.asc`,
+      { headers: sbHeaders() }
+    );
+    if (res.ok) {
+      const rows = await res.json();
+      if (Array.isArray(rows)) return rows;
+    }
+  } catch (_) {}
+  return [];
+}
+
+async function sbListInventoryLogs(limit = 40) {
+  try {
+    const res = await fetch(
+      `${NG_SUPABASE_URL}/rest/v1/inventory_logs?select=*&order=created_at.desc&limit=${Number(limit)}`,
+      { headers: sbHeaders() }
+    );
+    if (res.ok) {
+      const rows = await res.json();
+      if (Array.isArray(rows)) return rows;
+    }
+  } catch (_) {}
+  return [];
+}
+
+async function sbInsertInventoryLog({ item_id, item_name, action, qty, user_name, week_num }) {
+  const res = await fetch(`${NG_SUPABASE_URL}/rest/v1/inventory_logs`, {
+    method: "POST",
+    headers: sbHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      item_id: Number(item_id),
+      item_name,
+      action,
+      qty: Number(qty),
+      user_name,
+      week_num: week_num ? Number(week_num) : null,
+    }),
+  });
+  if (!res.ok) throw new Error("Error registrando movimiento de inventario en Supabase.");
+}
+
+async function sbUpsertInventoryIn({
+  name,
+  qty,
+  category = "General",
+  unit = "unidad",
+  min_stock = 2,
+  user_name = "Superusuario",
+  week_num = null,
+}) {
+  const cleanName = String(name || "").trim();
+  const addQty = Math.max(1, Number(qty) || 1);
+  const existing = await sbListInventory();
+  const match = existing.find(
+    (it) => String(it.name || "").trim().toLowerCase() === cleanName.toLowerCase()
+  );
+
+  if (match) {
+    const newQty = Number(match.quantity || 0) + addQty;
+    const res = await fetch(
+      `${NG_SUPABASE_URL}/rest/v1/inventory?id=eq.${Number(match.id)}`,
+      {
+        method: "PATCH",
+        headers: sbHeaders({
+          "Content-Type": "application/json",
+          Prefer: "return=representation",
+        }),
+        body: JSON.stringify({
+          quantity: newQty,
+          category: category || match.category || "General",
+          unit: unit || match.unit || "unidad",
+          min_stock: Math.max(0, Number(min_stock) || 0),
+          last_purchased_at: todayDateStr(),
+          last_week: week_num ? Number(week_num) : match.last_week,
+        }),
+      }
+    );
+    if (!res.ok) throw new Error("Error actualizando inventario en Supabase (¿ya ejecutaste el SQL?).");
+    await sbInsertInventoryLog({
+      item_id: match.id,
+      item_name: match.name,
+      action: "in",
+      qty: addQty,
+      user_name,
+      week_num,
+    });
+    return;
+  }
+
+  const res = await fetch(`${NG_SUPABASE_URL}/rest/v1/inventory`, {
+    method: "POST",
+    headers: sbHeaders({
+      "Content-Type": "application/json",
+      Prefer: "return=representation",
+    }),
+    body: JSON.stringify({
+      name: cleanName,
+      category: category || "General",
+      unit: unit || "unidad",
+      quantity: addQty,
+      min_stock: Math.max(0, Number(min_stock) || 0),
+      last_purchased_at: todayDateStr(),
+      last_week: week_num ? Number(week_num) : null,
+    }),
+  });
+  if (!res.ok) throw new Error("Error guardando en tabla inventory (¿ya ejecutaste el SQL en Supabase?).");
+  const rows = await res.json();
+  const created = Array.isArray(rows) ? rows[0] : rows;
+  if (created && created.id) {
+    await sbInsertInventoryLog({
+      item_id: created.id,
+      item_name: created.name,
+      action: "in",
+      qty: addQty,
+      user_name,
+      week_num,
+    });
+  }
+}
+
+async function sbConsumeInventory(itemId, qty, userName, weekNum = null) {
+  const takeQty = Math.max(1, Number(qty) || 1);
+  const items = await sbListInventory();
+  const target = items.find((it) => Number(it.id) === Number(itemId));
+  if (!target) throw new Error("Producto no encontrado en el inventario.");
+  const currQty = Number(target.quantity || 0);
+  if (takeQty > currQty) {
+    throw new Error(`Stock insuficiente (${currQty} disponible).`);
+  }
+  const newQty = currQty - takeQty;
+  const res = await fetch(
+    `${NG_SUPABASE_URL}/rest/v1/inventory?id=eq.${Number(itemId)}`,
+    {
+      method: "PATCH",
+      headers: sbHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ quantity: newQty }),
+    }
+  );
+  if (!res.ok) throw new Error("Error descontando del inventario en Supabase.");
+  await sbInsertInventoryLog({
+    item_id: target.id,
+    item_name: target.name,
+    action: "out",
+    qty: takeQty,
+    user_name: userName,
+    week_num: weekNum,
+  });
+}
+
+async function sbDeleteInventory(id) {
+  const res = await fetch(
+    `${NG_SUPABASE_URL}/rest/v1/inventory?id=eq.${Number(id)}`,
+    {
+      method: "DELETE",
+      headers: sbHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error("Error al eliminar producto del inventario.");
+}
+
 async function fetchLiveRateClient() {
   try {
     const res = await fetch("https://ve.dolarapi.com/v1/dolares/paralelo");
@@ -774,6 +1002,8 @@ async function loadState(weekNum = null) {
         appState.weekData = payload.week;
         appState.metrics = payload.metrics;
         appState.pendingPurchases = payload.pending_purchases || [];
+        appState.inventoryItems = payload.inventory_items || [];
+        appState.inventoryLogs = payload.inventory_logs || [];
         renderAll();
         return;
       }
@@ -889,6 +1119,8 @@ async function loadState(weekNum = null) {
   };
 
   appState.pendingPurchases = await sbListPending();
+  appState.inventoryItems = await sbListInventory();
+  appState.inventoryLogs = await sbListInventoryLogs(40);
   renderAll();
 }
 
@@ -938,6 +1170,7 @@ function renderAll() {
     mobileNav.classList.add("hidden");
     if (roleBadge) roleBadge.classList.add("hidden");
     renderPendingLists();
+    renderPublicConsumption();
     return;
   }
 
@@ -961,6 +1194,8 @@ function renderAll() {
   });
 
   renderPendingLists();
+  renderPublicConsumption();
+  renderInventoryTab();
   renderFundingAndMetrics();
   renderSummaryTable();
   renderEditSection();
@@ -991,6 +1226,12 @@ function applyRolePermissions() {
   const fundBtn = document.getElementById("btn-toggle-fund");
   if (fundBtn) fundBtn.classList.toggle("hidden", !admin);
 
+  const invAdminCard = document.getElementById("inv-admin-add-card");
+  if (invAdminCard) invAdminCard.classList.toggle("hidden", !admin);
+
+  const invActionsTh = document.getElementById("inv-actions-th");
+  if (invActionsTh) invActionsTh.classList.toggle("hidden", !admin);
+
   const restrictedTabs = ["tab-record", "tab-edit", "tab-settings"];
   document.querySelectorAll(".tab-btn, .mobile-nav-btn").forEach((btn) => {
     if (restrictedTabs.includes(btn.dataset.tab)) {
@@ -1007,6 +1248,183 @@ function applyRolePermissions() {
 
   const actionsTh = document.getElementById("summary-actions-th");
   if (actionsTh) actionsTh.classList.toggle("hidden", !admin);
+}
+
+function renderPublicConsumption() {
+  const userSel = document.getElementById("pub-consume-user");
+  const itemSel = document.getElementById("pub-consume-item");
+  const countBadge = document.getElementById("pub-inv-count");
+  const pillsEl = document.getElementById("pub-inv-pills");
+  const recentEl = document.getElementById("pub-inv-recent-logs");
+  const submitBtn = document.getElementById("btn-pub-consume");
+
+  if (userSel && userSel.options.length === 0) {
+    userSel.innerHTML =
+      `<option value="" disabled selected>${appState.lang === "en" ? "Select your name..." : "Selecciona tu nombre..."}</option>` +
+      INVENTORY_USERS.map((u) => `<option value="${escapeAttr(u)}">${escapeHtml(u)}</option>`).join("");
+  }
+
+  const items = appState.inventoryItems || [];
+  const available = items.filter((it) => Number(it.quantity || 0) > 0);
+
+  if (countBadge) {
+    const word = appState.lang === "en" ? "available" : "disponible(s)";
+    countBadge.textContent = `${available.length} ${word}`;
+  }
+
+  if (itemSel) {
+    const prevVal = itemSel.value;
+    if (available.length === 0) {
+      itemSel.innerHTML = `<option value="">${appState.lang === "en" ? "No items in stock" : "Sin productos con stock"}</option>`;
+      if (submitBtn) submitBtn.disabled = true;
+    } else {
+      itemSel.innerHTML = available
+        .map(
+          (it) =>
+            `<option value="${it.id}">${escapeHtml(it.name)} (${Number(it.quantity)} ${escapeHtml(it.unit || "u.")})</option>`
+        )
+        .join("");
+      if (prevVal && available.some((it) => String(it.id) === String(prevVal))) {
+        itemSel.value = prevVal;
+      }
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  }
+
+  if (pillsEl) {
+    if (items.length === 0) {
+      pillsEl.innerHTML = `<span class="card-subtitle">${appState.lang === "en" ? "Inventory is empty. An admin can add stock from purchases or the Inventory tab." : "El inventario está vacío. El superusuario puede sumar stock al registrar compras o desde la pestaña Inventario."}</span>`;
+    } else {
+      pillsEl.innerHTML = items
+        .map((it) => {
+          const qty = Number(it.quantity || 0);
+          const min = Number(it.min_stock ?? 2);
+          const cls = qty <= 0 ? "is-out" : qty <= min ? "is-low" : "";
+          return `<span class="inv-stock-pill ${cls}">${escapeHtml(it.name)}: <strong>${qty}</strong></span>`;
+        })
+        .join("");
+    }
+  }
+
+  if (recentEl) {
+    const logs = (appState.inventoryLogs || []).filter((l) => l.action === "out").slice(0, 5);
+    if (logs.length === 0) {
+      recentEl.innerHTML = "";
+    } else {
+      recentEl.innerHTML =
+        `<div class="pending-section-divider">${appState.lang === "en" ? "Recent Consumption" : "Últimos consumos registrados"}</div>` +
+        logs
+          .map((l) => {
+            const dt = l.created_at ? String(l.created_at).slice(0, 16).replace("T", " ") : "";
+            return `<div class="inv-log-row">
+              <span><strong>${escapeHtml(l.user_name)}</strong> ${appState.lang === "en" ? "took" : "tomó"} <strong>${Number(l.qty)}x</strong> ${escapeHtml(l.item_name)}</span>
+              <span style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(dt)}</span>
+            </div>`;
+          })
+          .join("");
+    }
+  }
+}
+
+function renderInventoryTab() {
+  const items = appState.inventoryItems || [];
+  const logs = appState.inventoryLogs || [];
+  const admin = isAdmin();
+
+  const lowBadge = document.getElementById("inv-low-badge");
+  const emptyEl = document.getElementById("inv-empty-state");
+  const tableWrap = document.getElementById("inv-table-container");
+  const tbody = document.getElementById("inv-tbody");
+  const logsEl = document.getElementById("inv-logs-list");
+  const filterWeekEl = document.getElementById("inv-logs-filter-week");
+
+  const lowCount = items.filter((it) => Number(it.quantity || 0) <= Number(it.min_stock ?? 2)).length;
+  if (lowBadge) {
+    lowBadge.textContent =
+      appState.lang === "en" ? `${lowCount} low stock` : `${lowCount} stock bajo`;
+  }
+
+  if (items.length === 0) {
+    if (emptyEl) emptyEl.classList.remove("hidden");
+    if (tableWrap) tableWrap.classList.add("hidden");
+    if (tbody) tbody.innerHTML = "";
+  } else {
+    if (emptyEl) emptyEl.classList.add("hidden");
+    if (tableWrap) tableWrap.classList.remove("hidden");
+    if (tbody) {
+      tbody.innerHTML = items
+        .map((it) => {
+          const qty = Number(it.quantity || 0);
+          const min = Number(it.min_stock ?? 2);
+          let statusBadge = `<span class="badge badge-stock-ok">${t("stock_ok")}</span>`;
+          if (qty <= 0) statusBadge = `<span class="badge badge-stock-out">${t("stock_out")}</span>`;
+          else if (qty <= min) statusBadge = `<span class="badge badge-stock-low">${t("stock_low")}</span>`;
+
+          const lastBuy = [
+            it.last_purchased_at || "",
+            it.last_week ? `${appState.lang === "en" ? "Wk" : "Sem."} ${it.last_week}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+
+          return `
+            <tr>
+              <td style="font-weight:600;">${escapeHtml(it.name)}</td>
+              <td>${escapeHtml(it.category || "General")}</td>
+              <td class="mono" style="font-weight:700;">${qty} ${escapeHtml(it.unit || "u.")}</td>
+              <td>${statusBadge}</td>
+              <td style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(lastBuy || "—")}</td>
+              ${
+                admin
+                  ? `<td>
+                      <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="handleInvAdjust(${it.id}, 1)" title="+1">+1</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="handleInvAdjust(${it.id}, -1)" title="-1">-1</button>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="handleInvRestockToPending('${escapeAttr(it.name)}')" title="${t("btn_restock_pending")}">🛒</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteInventory(${it.id})" title="🗑️">🗑️</button>
+                      </div>
+                    </td>`
+                  : ""
+              }
+            </tr>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  if (logsEl) {
+    const onlyWeek = Boolean(filterWeekEl && filterWeekEl.checked);
+    const filtered = onlyWeek
+      ? logs.filter((l) => Number(l.week_num) === Number(appState.selectedWeek))
+      : logs;
+
+    if (filtered.length === 0) {
+      logsEl.innerHTML = `<div class="card-subtitle">${appState.lang === "en" ? "No movements recorded." : "Sin movimientos registrados."}</div>`;
+    } else {
+      logsEl.innerHTML = filtered
+        .map((l) => {
+          const isIn = l.action === "in";
+          const dt = l.created_at ? String(l.created_at).slice(0, 16).replace("T", " ") : "";
+          const wk = l.week_num
+            ? ` · ${appState.lang === "en" ? "Wk" : "Sem."} ${l.week_num}`
+            : "";
+          const icon = isIn ? "📦 +" : "🥤 -";
+          const verb = isIn
+            ? appState.lang === "en"
+              ? "restocked"
+              : "agregó"
+            : appState.lang === "en"
+            ? "took"
+            : "tomó";
+          return `<div class="inv-log-row">
+            <span>${icon}<strong>${Number(l.qty)}x</strong> ${escapeHtml(l.item_name)} — <strong>${escapeHtml(l.user_name)}</strong> (${verb})</span>
+            <span style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(dt + wk)}</span>
+          </div>`;
+        })
+        .join("");
+    }
+  }
 }
 
 function renderPendingLists() {
@@ -1480,6 +1898,113 @@ window.jumpToEditExpense = function (expenseId) {
     populateEditFormForId(expenseId);
   }
   switchTab("tab-edit");
+};
+
+window.handleInvAdjust = async function (itemId, delta) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
+  const target = (appState.inventoryItems || []).find((it) => Number(it.id) === Number(itemId));
+  if (!target) return;
+  try {
+    if (delta > 0) {
+      if (appState.backendMode === "fastapi") {
+        const res = await fetch("/api/inventory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: target.name,
+            category: target.category || "General",
+            unit: target.unit || "unidad",
+            quantity: delta,
+            min_stock: Number(target.min_stock ?? 2),
+            week: appState.selectedWeek,
+          }),
+        });
+        if (!res.ok) throw new Error("Error ajustando stock.");
+      } else {
+        await sbUpsertInventoryIn({
+          name: target.name,
+          qty: delta,
+          category: target.category || "General",
+          unit: target.unit || "unidad",
+          min_stock: Number(target.min_stock ?? 2),
+          user_name: "Superusuario",
+          week_num: appState.selectedWeek,
+        });
+      }
+      showToast(`✅ +${delta} en "${target.name}".`);
+    } else {
+      const take = Math.abs(delta);
+      if (appState.backendMode === "fastapi") {
+        const res = await fetch("/api/inventory/consume", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            item_id: Number(itemId),
+            qty: take,
+            user_name: "Superusuario",
+            week: appState.selectedWeek,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || "No se pudo descontar stock.");
+        }
+      } else {
+        await sbConsumeInventory(Number(itemId), take, "Superusuario", appState.selectedWeek);
+      }
+      showToast(`➖ -${take} en "${target.name}".`);
+    }
+    await loadState(appState.selectedWeek);
+  } catch (err) {
+    showToast(err.message || "Error ajustando inventario.", "error");
+  }
+};
+
+window.handleInvRestockToPending = async function (itemName) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
+  const cleanName = String(itemName || "").trim();
+  if (!cleanName) return;
+  try {
+    if (appState.backendMode === "fastapi") {
+      const res = await fetch("/api/pending", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ item: cleanName, priority: "High", notes: "" }),
+      });
+      if (!res.ok) throw new Error("Error añadiendo a pendientes.");
+    } else {
+      await sbInsertPending(cleanName, "High");
+    }
+    showToast(`🛒 "${cleanName}" añadido a Compras Pendientes (Alta).`);
+    await loadState(appState.selectedWeek);
+  } catch (err) {
+    showToast(err.message || "Error añadiendo a pendientes.", "error");
+  }
+};
+
+window.handleDeleteInventory = async function (itemId) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
+  try {
+    if (appState.backendMode === "fastapi") {
+      const res = await fetch(`/api/inventory/${itemId}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Error al eliminar del inventario.");
+    } else {
+      await sbDeleteInventory(itemId);
+    }
+    showToast("Producto eliminado del inventario.");
+    await loadState(appState.selectedWeek);
+  } catch (err) {
+    showToast(err.message || "Error al eliminar producto.", "error");
+  }
 };
 
 window.handleDeletePending = async function (pendingId) {
@@ -2032,6 +2557,122 @@ document.addEventListener("DOMContentLoaded", () => {
     handleFileSelection(e.target, "edit-file-previews", "editCompressedFiles");
   });
 
+  // Public Quick Consumption Form
+  const pubConsumeForm = document.getElementById("pub-consume-form");
+  if (pubConsumeForm) {
+    pubConsumeForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const userName = (document.getElementById("pub-consume-user").value || "").trim();
+      const itemId = Number(document.getElementById("pub-consume-item").value || 0);
+      const qty = Math.max(1, Number(document.getElementById("pub-consume-qty").value || 1));
+      if (!userName) {
+        showToast("Selecciona tu nombre para registrar el consumo.", "error");
+        return;
+      }
+      if (!itemId) {
+        showToast("No hay productos disponibles en inventario.", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-pub-consume");
+      if (btn) btn.disabled = true;
+      try {
+        const weekNum = appState.realCurrentWeek || getISOWeekNumber();
+        if (appState.backendMode === "fastapi") {
+          const res = await fetch("/api/inventory/consume", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              item_id: itemId,
+              qty,
+              user_name: userName,
+              week: weekNum,
+            }),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || "No se pudo registrar el consumo.");
+          }
+        } else {
+          await sbConsumeInventory(itemId, qty, userName, weekNum);
+        }
+        document.getElementById("pub-consume-qty").value = "1";
+        showToast(`✅ Consumo registrado: ${userName} (-${qty}).`);
+        await loadState(appState.selectedWeek);
+      } catch (err) {
+        showToast(err.message || "Error registrando consumo.", "error");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
+  // Admin Manual Add / Restock Inventory Form
+  const invAddForm = document.getElementById("inv-add-form");
+  if (invAddForm) {
+    invAddForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!isAdmin()) {
+        showToast(t("viewer_denied_toast"), "error");
+        return;
+      }
+      const name = document.getElementById("inv-add-name").value.trim();
+      const category = document.getElementById("inv-add-category").value || "General";
+      const quantity = Math.max(1, Number(document.getElementById("inv-add-qty").value || 1));
+      const minStock = Math.max(0, Number(document.getElementById("inv-add-min").value || 2));
+      const unit = document.getElementById("inv-add-unit").value.trim() || "unidad";
+      if (!name) return;
+
+      try {
+        if (appState.backendMode === "fastapi") {
+          const res = await fetch("/api/inventory", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name,
+              category,
+              unit,
+              quantity,
+              min_stock: minStock,
+              week: appState.selectedWeek,
+            }),
+          });
+          if (!res.ok) throw new Error("Error guardando en inventario.");
+        } else {
+          await sbUpsertInventoryIn({
+            name,
+            qty: quantity,
+            category,
+            unit,
+            min_stock: minStock,
+            user_name: "Superusuario",
+            week_num: appState.selectedWeek,
+          });
+        }
+        document.getElementById("inv-add-name").value = "";
+        document.getElementById("inv-add-qty").value = "1";
+        showToast(`✅ "${name}" (+${quantity}) actualizado en inventario.`);
+        await loadState(appState.selectedWeek);
+      } catch (err) {
+        showToast(err.message || "Error actualizando inventario.", "error");
+      }
+    });
+  }
+
+  // Inventory Logs Week Filter Toggle
+  const invLogsFilter = document.getElementById("inv-logs-filter-week");
+  if (invLogsFilter) {
+    invLogsFilter.addEventListener("change", () => renderInventoryTab());
+  }
+
+  // Expense -> Add to Inventory Toggle
+  const addToInvChk = document.getElementById("expense-add-to-inventory");
+  const invFieldsBox = document.getElementById("expense-inv-fields");
+  if (addToInvChk && invFieldsBox) {
+    addToInvChk.addEventListener("change", () => {
+      invFieldsBox.classList.toggle("hidden", !addToInvChk.checked);
+    });
+  }
+
   document
     .getElementById("btn-clear-resolve-pending")
     .addEventListener("click", () => {
@@ -2068,6 +2709,16 @@ document.addEventListener("DOMContentLoaded", () => {
           fd.append("precio", String(priceVes));
           if (resolvePendingId !== "") {
             fd.append("resolve_pending_id", resolvePendingId);
+          }
+          const addToInv = Boolean(document.getElementById("expense-add-to-inventory")?.checked);
+          const invQty = Math.max(1, Number(document.getElementById("expense-inv-qty")?.value || 1));
+          const invMin = Math.max(0, Number(document.getElementById("expense-inv-min")?.value || 2));
+          const invCat = document.getElementById("expense-inv-category")?.value || "General";
+          if (addToInv) {
+            fd.append("add_to_inventory", "true");
+            fd.append("inv_qty", String(invQty));
+            fd.append("inv_min", String(invMin));
+            fd.append("inv_category", invCat);
           }
           for (const item of appState.recordCompressedFiles) {
             fd.append("receipts", item.file, item.file.name);
@@ -2108,6 +2759,21 @@ document.addEventListener("DOMContentLoaded", () => {
           if (resolvePendingId !== "") {
             await sbMarkPendingPurchased(Number(resolvePendingId), appState.selectedWeek);
           }
+
+          if (document.getElementById("expense-add-to-inventory")?.checked) {
+            try {
+              await sbUpsertInventoryIn({
+                name,
+                qty: Math.max(1, Number(document.getElementById("expense-inv-qty")?.value || 1)),
+                min_stock: Math.max(0, Number(document.getElementById("expense-inv-min")?.value || 2)),
+                category: document.getElementById("expense-inv-category")?.value || "General",
+                user_name: "Superusuario",
+                week_num: appState.selectedWeek,
+              });
+            } catch (invErr) {
+              showToast(invErr.message || "Gasto guardado, pero no se pudo sumar al inventario.", "error");
+            }
+          }
         }
 
         // Reset form
@@ -2116,6 +2782,13 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("expense-files").value = "";
         document.getElementById("record-file-previews").innerHTML = "";
         document.getElementById("record-resolve-pending-idx").value = "";
+        const invChk = document.getElementById("expense-add-to-inventory");
+        if (invChk) {
+          invChk.checked = false;
+          document.getElementById("expense-inv-fields")?.classList.add("hidden");
+          const invQtyEl = document.getElementById("expense-inv-qty");
+          if (invQtyEl) invQtyEl.value = "1";
+        }
         document
           .getElementById("resolving-pending-banner")
           .classList.add("hidden");

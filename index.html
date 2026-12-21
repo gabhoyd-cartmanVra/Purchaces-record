@@ -115,6 +115,38 @@
         <div id="pub-pending-list" class="pending-list"></div>
       </section>
     </div>
+
+    <!-- Public Quick Inventory Consumption Card -->
+    <section class="card pub-inventory-card" aria-labelledby="pub-consume-heading">
+      <div class="card-header" style="flex-wrap: wrap; gap: 8px;">
+        <div>
+          <h2 id="pub-consume-heading" class="card-title" data-i18n="pub_consume_title">🥤 Registrar Consumo / Inventario Rápido</h2>
+          <p class="card-subtitle" data-i18n="pub_consume_sub">Selecciona tu nombre y el producto que tomaste para descontarlo automáticamente del inventario.</p>
+        </div>
+        <span class="badge badge-low" id="pub-inv-count">0 disponibles</span>
+      </div>
+
+      <form id="pub-consume-form" class="consume-form-grid">
+        <div>
+          <label class="form-label" for="pub-consume-user" data-i18n="lbl_inv_user">Usuario</label>
+          <select id="pub-consume-user" class="form-select" required></select>
+        </div>
+        <div>
+          <label class="form-label" for="pub-consume-item" data-i18n="lbl_inv_item">Producto</label>
+          <select id="pub-consume-item" class="form-select" required></select>
+        </div>
+        <div>
+          <label class="form-label" for="pub-consume-qty" data-i18n="lbl_inv_qty">Cantidad</label>
+          <input type="number" id="pub-consume-qty" class="form-input mono" min="1" step="1" value="1" required />
+        </div>
+        <button type="submit" id="btn-pub-consume" class="btn btn-primary">
+          ➖ <span data-i18n="btn_log_consumption">Registrar Consumo</span>
+        </button>
+      </form>
+
+      <div id="pub-inv-pills" style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px;"></div>
+      <div id="pub-inv-recent-logs" class="pending-list" style="margin-top: 12px;"></div>
+    </section>
   </main>
 
   <!-- ====================================================================
@@ -230,6 +262,7 @@
       <nav class="tabs-bar" aria-label="Secciones principales">
         <button type="button" class="tab-btn active" data-tab="tab-record" data-i18n="tab_record">📝 Registrar Gasto</button>
         <button type="button" class="tab-btn" data-tab="tab-summary"><span data-i18n="tab_summary">📊 Historial y PDF</span> (<span id="tab-count-badge">0</span>)</button>
+        <button type="button" class="tab-btn" data-tab="tab-inventory" data-i18n="tab_inventory">📦 Inventario</button>
         <button type="button" class="tab-btn" data-tab="tab-edit" data-i18n="tab_edit">✏️ Editar Gasto</button>
         <button type="button" class="tab-btn" data-tab="tab-settings" data-i18n="tab_settings">⚙️ Ajustes y Tasa</button>
       </nav>
@@ -280,6 +313,34 @@
               </div>
             </div>
             <div id="record-file-previews" class="receipt-previews"></div>
+          </div>
+
+          <div class="inv-expense-box">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.88rem; font-weight:600;">
+              <input type="checkbox" id="expense-add-to-inventory" style="width:16px; height:16px; accent-color:var(--accent-primary);" />
+              <span data-i18n="lbl_add_to_inv">📦 Sumar este producto al inventario</span>
+            </label>
+            <div id="expense-inv-fields" class="inv-expense-fields hidden">
+              <div>
+                <label class="form-label" for="expense-inv-qty" data-i18n="lbl_inv_qty_buy">Cantidad comprada</label>
+                <input type="number" id="expense-inv-qty" class="form-input mono" min="1" step="1" value="1" />
+              </div>
+              <div>
+                <label class="form-label" for="expense-inv-min" data-i18n="lbl_inv_min">Alerta stock bajo</label>
+                <input type="number" id="expense-inv-min" class="form-input mono" min="0" step="1" value="2" />
+              </div>
+              <div>
+                <label class="form-label" for="expense-inv-category" data-i18n="lbl_inv_category">Categoría</label>
+                <select id="expense-inv-category" class="form-select">
+                  <option value="Bebidas">Bebidas</option>
+                  <option value="Snacks">Snacks</option>
+                  <option value="Café / Cocina">Café / Cocina</option>
+                  <option value="Oficina">Oficina</option>
+                  <option value="Limpieza">Limpieza</option>
+                  <option value="General" selected>General</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <button type="submit" id="btn-save-expense" class="btn btn-primary btn-block" style="padding: 12px;">
@@ -445,6 +506,83 @@
           </div>
         </div>
       </section>
+
+      <!-- TAB 5: INVENTORY & CONSUMPTION HISTORY -->
+      <section id="tab-inventory" class="tab-panel card hidden">
+        <div class="card-header" style="flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h2 class="card-title" data-i18n="inv_title">📦 Inventario y Consumos</h2>
+            <p class="card-subtitle" data-i18n="inv_sub">Controla el stock disponible, alertas de reposición y quién consume cada insumo.</p>
+          </div>
+          <span class="badge badge-low" id="inv-low-badge">0 stock bajo</span>
+        </div>
+
+        <!-- Admin-only manual add / restock form -->
+        <div id="inv-admin-add-card" class="card" style="background: var(--bg-elevated); padding: 14px; margin-bottom: 18px;">
+          <h3 class="card-title" style="font-size: 0.95rem; margin-bottom: 10px;" data-i18n="inv_add_title">➕ Agregar o Reponer Insumo Manualmente</h3>
+          <form id="inv-add-form" class="inv-add-grid">
+            <div>
+              <label class="form-label" for="inv-add-name" data-i18n="lbl_product_name">Producto</label>
+              <input type="text" id="inv-add-name" class="form-input" placeholder="Ej. Coca-Cola Lata" required />
+            </div>
+            <div>
+              <label class="form-label" for="inv-add-category" data-i18n="lbl_inv_category">Categoría</label>
+              <select id="inv-add-category" class="form-select">
+                <option value="Bebidas">Bebidas</option>
+                <option value="Snacks">Snacks</option>
+                <option value="Café / Cocina">Café / Cocina</option>
+                <option value="Oficina">Oficina</option>
+                <option value="Limpieza">Limpieza</option>
+                <option value="General" selected>General</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="inv-add-qty" data-i18n="lbl_inv_qty">Cant.</label>
+              <input type="number" id="inv-add-qty" class="form-input mono" min="1" step="1" value="1" required />
+            </div>
+            <div>
+              <label class="form-label" for="inv-add-min" data-i18n="lbl_inv_min_short">Mínimo</label>
+              <input type="number" id="inv-add-min" class="form-input mono" min="0" step="1" value="2" required />
+            </div>
+            <div>
+              <label class="form-label" for="inv-add-unit" data-i18n="lbl_inv_unit">Unidad</label>
+              <input type="text" id="inv-add-unit" class="form-input" value="unidad" placeholder="unidad, lata, paq..." />
+            </div>
+            <button type="submit" class="btn btn-primary">➕ <span data-i18n="btn_add">Agregar</span></button>
+          </form>
+        </div>
+
+        <div id="inv-empty-state" class="card-subtitle" style="padding: 20px 0; text-align: center;" data-i18n="empty_inv">
+          No hay productos registrados en el inventario todavía.
+        </div>
+
+        <div id="inv-table-container" class="table-wrap hidden">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="tbl_col_item">Producto</th>
+                <th data-i18n="lbl_inv_category">Categoría</th>
+                <th data-i18n="tbl_col_stock">Stock</th>
+                <th data-i18n="tbl_col_status">Estado</th>
+                <th data-i18n="tbl_col_last_buy">Última Compra</th>
+                <th id="inv-actions-th" data-i18n="tbl_col_actions">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="inv-tbody"></tbody>
+          </table>
+        </div>
+
+        <div style="margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border-subtle);">
+          <div class="card-header" style="margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+            <h3 class="card-title" style="font-size: 0.98rem;" data-i18n="inv_logs_title">📋 Historial de Consumos y Entradas</h3>
+            <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--text-secondary); cursor:pointer;">
+              <input type="checkbox" id="inv-logs-filter-week" style="accent-color:var(--accent-primary);" />
+              <span data-i18n="inv_logs_only_week">Filtrar por semana seleccionada</span>
+            </label>
+          </div>
+          <div id="inv-logs-list" class="pending-list"></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -457,6 +595,10 @@
     <button type="button" class="mobile-nav-btn" data-tab="tab-summary">
       <span class="mobile-nav-icon">📊</span>
       <span data-i18n="nav_m_summary">Historial/PDF</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="tab-inventory">
+      <span class="mobile-nav-icon">📦</span>
+      <span data-i18n="nav_m_inventory">Inventario</span>
     </button>
     <button type="button" class="mobile-nav-btn" data-tab="tab-edit">
       <span class="mobile-nav-icon">✏️</span>

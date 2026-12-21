@@ -1882,9 +1882,28 @@ window.prefillExpenseFromPending = function (pendingId) {
   document.getElementById("resolving-pending-label").textContent = item.item;
   document.getElementById("resolving-pending-banner").classList.remove("hidden");
   document.getElementById("expense-name").value = item.item;
+
+  const addToInvChk = document.getElementById("expense-add-to-inventory");
+  const invFieldsBox = document.getElementById("expense-inv-fields");
+  const invQtyEl = document.getElementById("expense-inv-qty");
+  const invMinEl = document.getElementById("expense-inv-min");
+  const invCatEl = document.getElementById("expense-inv-category");
+  if (addToInvChk && invFieldsBox) {
+    addToInvChk.checked = true;
+    invFieldsBox.classList.remove("hidden");
+    const existingInv = (appState.inventoryItems || []).find(
+      (it) => String(it.name || "").trim().toLowerCase() === String(item.item || "").trim().toLowerCase()
+    );
+    if (invQtyEl) invQtyEl.value = "1";
+    if (existingInv) {
+      if (invMinEl && existingInv.min_stock !== undefined) invMinEl.value = String(existingInv.min_stock);
+      if (invCatEl && existingInv.category) invCatEl.value = existingInv.category;
+    }
+  }
+
   switchTab("tab-record");
   document.getElementById("expense-price-ves").focus();
-  showToast(`Cargado "${item.item}" en el formulario de gasto.`);
+  showToast(`Cargado "${item.item}" — indica el monto y la cantidad adquirida para el inventario.`);
 };
 
 window.jumpToEditExpense = function (expenseId) {

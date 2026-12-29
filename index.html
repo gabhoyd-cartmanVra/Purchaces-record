@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261229b" />
+  <link rel="stylesheet" href="styles.css?v=20261229f" />
   <!-- Fallback libraries for static/GitHub Pages mode -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
@@ -201,6 +201,13 @@
           </div>
         </form>
 
+        <div id="sb-multi-ticket-bar" class="sb-multi-bar hidden">
+          <span style="font-size:0.78rem; font-weight:600;" id="sb-multi-count">0 seleccionados</span>
+          <button type="button" id="btn-start-multi-ticket" class="btn btn-primary btn-sm">
+            🧾 <span data-i18n="btn_start_ticket">Registrar Ticket</span>
+          </button>
+        </div>
+
         <div id="sb-pending-list" class="pending-list"></div>
       </section>
     </aside>
@@ -290,19 +297,38 @@
             <button type="button" id="btn-clear-resolve-pending" class="btn btn-secondary btn-sm" data-i18n="btn_cancel_link">✕ Cancelar vínculo</button>
           </div>
 
-          <div class="form-group">
-            <label class="form-label" for="expense-name" data-i18n="lbl_product_name">Insumo, Producto o Servicio</label>
-            <input type="text" id="expense-name" class="form-input" placeholder="Ej. Botellones de agua, Café, Artículos de limpieza..." data-i18n-placeholder="ph_product_name" required />
+          <div id="multi-ticket-section" class="multi-ticket-section hidden">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+              <div>
+                <div style="font-weight:700; font-size:0.95rem;" data-i18n="ticket_mode_title">🧾 Compra Múltiple / Mismo Ticket</div>
+                <div style="font-size:0.76rem; color:var(--text-secondary);" data-i18n="ticket_mode_sub">Sube la factura una sola vez abajo; cada producto se guarda por separado para mantener tus estadísticas e inventario exactos.</div>
+              </div>
+              <button type="button" id="btn-cancel-multi-ticket" class="btn btn-secondary btn-sm" data-i18n="btn_cancel_ticket">✕ Cancelar ticket</button>
+            </div>
+            <div id="multi-ticket-rows" class="multi-ticket-rows"></div>
+            <div class="multi-ticket-total-bar">
+              <span data-i18n="ticket_total_lbl">Total del ticket:</span>
+              <span class="mono" style="font-weight:700; color:var(--accent-primary);">
+                <span id="multi-ticket-total-ves">VES 0.00</span> · <span id="multi-ticket-total-usdt">$0.00 USDT</span>
+              </span>
+            </div>
           </div>
 
-          <div class="form-group price-Split-row">
-            <div>
-              <label class="form-label" for="expense-price-ves" data-i18n="lbl_price_ves">Precio Pagado en Bolívares (VES)</label>
-              <input type="number" id="expense-price-ves" class="form-input mono" min="0.01" step="0.01" placeholder="0.00" required />
+          <div id="single-expense-fields">
+            <div class="form-group">
+              <label class="form-label" for="expense-name" data-i18n="lbl_product_name">Insumo, Producto o Servicio</label>
+              <input type="text" id="expense-name" class="form-input" placeholder="Ej. Botellones de agua, Café, Artículos de limpieza..." data-i18n-placeholder="ph_product_name" required />
             </div>
-            <div class="conversion-box">
-              <span class="label" data-i18n="lbl_est_usdt">Equivalente estimado en USDT (a tasa actual)</span>
-              <span class="val" id="expense-live-usdt">$0.00 USDT</span>
+
+            <div class="form-group price-Split-row">
+              <div>
+                <label class="form-label" for="expense-price-ves" data-i18n="lbl_price_ves">Precio Pagado en Bolívares (VES)</label>
+                <input type="number" id="expense-price-ves" class="form-input mono" min="0.01" step="0.01" placeholder="0.00" required />
+              </div>
+              <div class="conversion-box">
+                <span class="label" data-i18n="lbl_est_usdt">Equivalente estimado en USDT (a tasa actual)</span>
+                <span class="val" id="expense-live-usdt">$0.00 USDT</span>
+              </div>
             </div>
           </div>
 
@@ -319,7 +345,7 @@
             <div id="record-file-previews" class="receipt-previews"></div>
           </div>
 
-          <div class="inv-expense-box">
+          <div id="single-inv-expense-box" class="inv-expense-box">
             <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.88rem; font-weight:600;">
               <input type="checkbox" id="expense-add-to-inventory" style="width:16px; height:16px; accent-color:var(--accent-primary);" />
               <span data-i18n="lbl_add_to_inv">📦 Sumar este producto al inventario</span>
@@ -657,6 +683,6 @@
   <!-- TOAST NOTIFICATIONS -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="script.js?v=20261229e"></script>
+  <script src="script.js?v=20261229f"></script>
 </body>
 </html>

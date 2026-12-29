@@ -45,6 +45,8 @@ const appState = {
   inventoryLogs: [],
   recordCompressedFiles: [],
   editCompressedFiles: [],
+  selectedPendingIds: [],
+  multiTicketItems: [],
 };
 
 function isAdmin() {
@@ -162,6 +164,14 @@ const TRANSLATIONS = {
     stock_low: "⚠️ Bajo",
     stock_out: "🔴 Agotado",
     btn_restock_pending: "Reponer",
+    btn_start_ticket: "Registrar Ticket",
+    ticket_mode_title: "🧾 Compra Múltiple / Mismo Ticket",
+    ticket_mode_sub: "Sube la factura una sola vez abajo; cada producto se guarda por separado para mantener tus estadísticas e inventario exactos.",
+    btn_cancel_ticket: "✕ Cancelar ticket",
+    ticket_total_lbl: "Total del ticket:",
+    ticket_selected_count: (n) => `${n} seleccionado${n === 1 ? "" : "s"}`,
+    ticket_inv_qty_lbl: "Cant. Inv.",
+    ticket_price_lbl: "Monto (VES)",
     cat_drinks: "Bebidas",
     cat_snacks: "Snacks",
     cat_coffee: "Café / Cocina",
@@ -327,6 +337,14 @@ const TRANSLATIONS = {
     stock_low: "⚠️ Low",
     stock_out: "🔴 Out",
     btn_restock_pending: "Restock",
+    btn_start_ticket: "Record Receipt",
+    ticket_mode_title: "🧾 Multi-Item Purchase / Same Receipt",
+    ticket_mode_sub: "Upload the receipt once below; each item is saved separately to keep your stats and inventory accurate.",
+    btn_cancel_ticket: "✕ Cancel receipt",
+    ticket_total_lbl: "Receipt total:",
+    ticket_selected_count: (n) => `${n} selected`,
+    ticket_inv_qty_lbl: "Inv. Qty",
+    ticket_price_lbl: "Amount (VES)",
     cat_drinks: "Drinks",
     cat_snacks: "Snacks",
     cat_coffee: "Coffee / Kitchen",
@@ -1668,13 +1686,26 @@ function renderPendingLists() {
   const sbContainer = document.getElementById("sb-pending-list");
   if (sbContainer) {
     const admin = isAdmin();
+    // Prune any selected IDs that are no longer active
+    const activeIdSet = new Set(activeItems.map((it) => Number(it.id)));
+    appState.selectedPendingIds = (appState.selectedPendingIds || []).filter((id) =>
+      activeIdSet.has(Number(id))
+    );
+    updateMultiTicketBar();
+
     if (activeItems.length === 0 && sbPurchasedItems.length === 0) {
       sbContainer.innerHTML = `<div class="card-subtitle">${appState.lang === "en" ? "No pending items." : "Sin insumos pendientes."}</div>`;
     } else {
       const activeHtml = activeItems
-        .map(
-          (it) => `
+        .map((it) => {
+          const isChecked = (appState.selectedPendingIds || []).includes(Number(it.id));
+          return `
         <div class="pending-row">
+          ${
+            admin
+              ? `<input type="checkbox" class="pending-check" ${isChecked ? "checked" : ""} onchange="toggleSelectPending(${it.id}, this.checked)" title="${t("btn_start_ticket")}" />`
+              : ""
+          }
           <div style="min-width: 0; flex: 1;">
             <div class="pending-item-title" style="font-weight: 600; font-size: 0.85rem; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.item)}</div>
             <div style="margin-top: 2px;">${buildBadge(it.priority)}</div>
@@ -1688,8 +1719,8 @@ function renderPendingLists() {
               : ""
           }
         </div>
-      `
-        )
+      `;
+        })
         .join("");
 
       const purchasedHtml =
@@ -2001,11 +2032,180 @@ window.openReceiptModal = function (fileRef, itemTitle) {
   modal.classList.remove("hidden");
 };
 
+function updateMultiTicketBar() {
+  const bar = document.getElementById("sb-multi-ticket-bar");
+  const countEl = document.getElementById("sb-multi-count");
+  if (!bar) return;
+  const count = (appState.selectedPendingIds || []).length;
+  const show = isAdmin() && count > 0;
+  bar.classList.toggle("hidden", !show);
+  if (countEl) {
+    countEl.textContent = t("ticket_selected_count", count);
+  }
+}
+
+window.toggleSelectPending = function (pendingId, checked) {
+  if (!isAdmin()) return;
+  const idNum = Number(pendingId);
+  const current = new Set((appState.selectedPendingIds || []).map(Number));
+  if (checked) {
+    current.add(idNum);
+  } else {
+    current.delete(idNum);
+  }
+  appState.selectedPendingIds = Array.from(current);
+  updateMultiTicketBar();
+};
+
+function setSingleExpenseRequired(isRequired) {
+  const nameEl = document.getElementById("expense-name");
+  const priceEl = document.getElementById("expense-price-ves");
+  if (nameEl) nameEl.required = isRequired;
+  if (priceEl) priceEl.required = isRequired;
+}
+
+function updateMultiTicketTotals() {
+  let totalVes = 0;
+  (appState.multiTicketItems || []).forEach((row) => {
+    totalVes += Number(row.precio) || 0;
+  });
+  const totalUsdt = appState.rate > 0 ? totalVes / appState.rate : 0;
+  const vesEl = document.getElementById("multi-ticket-total-ves");
+  const usdtEl = document.getElementById("multi-ticket-total-usdt");
+  if (vesEl) vesEl.textContent = `VES ${formatNum(totalVes)}`;
+  if (usdtEl) usdtEl.textContent = `$${formatNum(totalUsdt)} USDT`;
+}
+
+function buildCategoryOptionsHtml(selectedVal) {
+  const cats = [
+    ["Bebidas", "cat_drinks"],
+    ["Snacks", "cat_snacks"],
+    ["Café / Cocina", "cat_coffee"],
+    ["Oficina", "cat_office"],
+    ["Limpieza", "cat_cleaning"],
+    ["Medicina", "cat_medicine"],
+    ["General", "cat_general"],
+  ];
+  return cats
+    .map(
+      ([val, key]) =>
+        `<option value="${escapeAttr(val)}" ${selectedVal === val ? "selected" : ""}>${escapeHtml(t(key))}</option>`
+    )
+    .join("");
+}
+
+function renderMultiTicketRows() {
+  const container = document.getElementById("multi-ticket-rows");
+  if (!container) return;
+  const rows = appState.multiTicketItems || [];
+  container.innerHTML = rows
+    .map(
+      (row, idx) => `
+      <div class="multi-ticket-row" data-ticket-idx="${idx}">
+        <div>
+          <label class="form-label">${escapeHtml(t("lbl_product_name"))}</label>
+          <input type="text" class="form-input" value="${escapeAttr(row.producto)}" oninput="updateMultiTicketField(${idx}, 'producto', this.value)" required />
+        </div>
+        <div>
+          <label class="form-label">${escapeHtml(t("ticket_price_lbl"))}</label>
+          <input type="number" class="form-input mono" min="0.01" step="0.01" placeholder="0.00" value="${row.precio > 0 ? row.precio : ""}" oninput="updateMultiTicketField(${idx}, 'precio', this.value)" required />
+        </div>
+        <div>
+          <label class="form-label">${escapeHtml(t("ticket_inv_qty_lbl"))}</label>
+          <input type="number" class="form-input mono" min="0" step="1" value="${Number(row.inv_qty) || 0}" oninput="updateMultiTicketField(${idx}, 'inv_qty', this.value)" title="0 = no sumar al inventario" />
+        </div>
+        <div>
+          <label class="form-label">${escapeHtml(t("lbl_inv_category"))}</label>
+          <select class="form-select" onchange="updateMultiTicketField(${idx}, 'inv_category', this.value)">
+            ${buildCategoryOptionsHtml(row.inv_category || "General")}
+          </select>
+        </div>
+        <button type="button" class="btn btn-danger btn-sm" onclick="removeMultiTicketRow(${idx})" title="✕">✕</button>
+      </div>
+    `
+    )
+    .join("");
+  updateMultiTicketTotals();
+}
+
+window.updateMultiTicketField = function (idx, field, value) {
+  const row = (appState.multiTicketItems || [])[idx];
+  if (!row) return;
+  if (field === "precio") {
+    row.precio = Number(value) || 0;
+    updateMultiTicketTotals();
+  } else if (field === "inv_qty") {
+    row.inv_qty = Math.max(0, Math.floor(Number(value) || 0));
+  } else {
+    row[field] = value;
+  }
+};
+
+window.removeMultiTicketRow = function (idx) {
+  appState.multiTicketItems = (appState.multiTicketItems || []).filter((_, i) => i !== idx);
+  if (appState.multiTicketItems.length === 0) {
+    cancelMultiTicketMode();
+    return;
+  }
+  renderMultiTicketRows();
+};
+
+function cancelMultiTicketMode() {
+  appState.multiTicketItems = [];
+  document.getElementById("multi-ticket-section")?.classList.add("hidden");
+  document.getElementById("single-expense-fields")?.classList.remove("hidden");
+  document.getElementById("single-inv-expense-box")?.classList.remove("hidden");
+  setSingleExpenseRequired(true);
+}
+
+function openMultiTicketMode() {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
+  const ids = appState.selectedPendingIds || [];
+  if (ids.length === 0) return;
+
+  const rows = [];
+  ids.forEach((id) => {
+    const p = (appState.pendingPurchases || []).find((x) => Number(x.id) === Number(id));
+    if (!p) return;
+    const existingInv = (appState.inventoryItems || []).find(
+      (it) => String(it.name || "").trim().toLowerCase() === String(p.item || "").trim().toLowerCase()
+    );
+    rows.push({
+      resolve_pending_id: Number(p.id),
+      producto: p.item,
+      precio: 0,
+      inv_qty: 1,
+      inv_min: existingInv ? Number(existingInv.min_stock ?? 2) : 2,
+      inv_category: existingInv ? existingInv.category || "General" : "General",
+    });
+  });
+
+  if (rows.length === 0) return;
+  appState.multiTicketItems = rows;
+
+  // Clear single pending banner
+  document.getElementById("record-resolve-pending-idx").value = "";
+  document.getElementById("resolving-pending-banner")?.classList.add("hidden");
+
+  document.getElementById("single-expense-fields")?.classList.add("hidden");
+  document.getElementById("single-inv-expense-box")?.classList.add("hidden");
+  document.getElementById("multi-ticket-section")?.classList.remove("hidden");
+  setSingleExpenseRequired(false);
+
+  renderMultiTicketRows();
+  switchTab("tab-record");
+  showToast(`🧾 Ticket listo con ${rows.length} producto(s). Sube la factura una sola vez.`);
+}
+
 window.prefillExpenseFromPending = function (pendingId) {
   if (!isAdmin()) {
     showToast(t("viewer_denied_toast"), "error");
     return;
   }
+  cancelMultiTicketMode();
   const item = appState.pendingPurchases.find((p) => Number(p.id) === Number(pendingId));
   if (!item) return;
 
@@ -2830,18 +3030,146 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   document
+    .getElementById("btn-start-multi-ticket")
+    ?.addEventListener("click", () => {
+      openMultiTicketMode();
+    });
+
+  document
+    .getElementById("btn-cancel-multi-ticket")
+    ?.addEventListener("click", () => {
+      cancelMultiTicketMode();
+    });
+
+  document
     .getElementById("btn-clear-resolve-pending")
     .addEventListener("click", () => {
       document.getElementById("record-resolve-pending-idx").value = "";
       document.getElementById("resolving-pending-banner").classList.add("hidden");
     });
 
-  // Record Expense Submit
+  // Record Expense Submit (supports both Single Expense and Multi-Item Ticket Mode)
   document
     .getElementById("form-record-expense")
     .addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = document.getElementById("btn-save-expense");
+
+      // --- MULTI-ITEM RECEIPT / TICKET MODE ---
+      const ticketItems = appState.multiTicketItems || [];
+      if (ticketItems.length > 0) {
+        const cleaned = ticketItems.map((it) => ({
+          ...it,
+          producto: String(it.producto || "").trim(),
+          precio: Number(it.precio) || 0,
+          inv_qty: Math.max(0, Math.floor(Number(it.inv_qty) || 0)),
+        }));
+        const invalid = cleaned.some((it) => !it.producto || it.precio <= 0);
+        if (invalid) {
+          showToast(
+            appState.lang === "en"
+              ? "Each item in the receipt needs a name and amount > 0 VES."
+              : "Cada producto del ticket debe tener nombre y monto mayor a 0 VES.",
+            "error"
+          );
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = "⏳ Guardando ticket y subiendo comprobante una sola vez...";
+        try {
+          if (appState.backendMode === "fastapi") {
+            const fd = new FormData();
+            fd.append("items_json", JSON.stringify(cleaned));
+            for (const item of appState.recordCompressedFiles) {
+              fd.append("receipts", item.file, item.file.name);
+            }
+            const res = await fetch(
+              `/api/week/${appState.selectedWeek}/expenses/batch`,
+              { method: "POST", body: fd }
+            );
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.detail || "Error guardando ticket en el servidor.");
+            }
+          } else {
+            // Upload receipt photo(s) ONCE and reuse the same URL(s) for every item
+            const uploadedUrls = [];
+            for (const item of appState.recordCompressedFiles) {
+              const pubUrl = await sbUploadReceiptFile(
+                appState.selectedWeek,
+                item.file
+              );
+              uploadedUrls.push(pubUrl);
+            }
+            const facturaStr =
+              uploadedUrls.length > 0 ? uploadedUrls.join("|") : null;
+
+            let totalUsdt = 0;
+            for (const it of cleaned) {
+              const pUsdt =
+                appState.rate > 0
+                  ? Number((it.precio / appState.rate).toFixed(2))
+                  : 0;
+              totalUsdt += pUsdt;
+
+              await sbInsertExpense(
+                appState.selectedWeek,
+                it.producto,
+                it.precio,
+                pUsdt,
+                facturaStr
+              );
+
+              if (it.resolve_pending_id !== undefined && it.resolve_pending_id !== null && String(it.resolve_pending_id) !== "") {
+                await sbMarkPendingPurchased(Number(it.resolve_pending_id), appState.selectedWeek);
+              }
+
+              if (it.inv_qty > 0) {
+                try {
+                  await sbUpsertInventoryIn({
+                    name: it.producto,
+                    qty: it.inv_qty,
+                    min_stock: Math.max(0, Number(it.inv_min ?? 2)),
+                    category: it.inv_category || "General",
+                    user_name: "Superusuario",
+                    week_num: appState.selectedWeek,
+                  });
+                } catch (invErr) {
+                  showToast(invErr.message || `No se pudo sumar "${it.producto}" al inventario.`, "error");
+                }
+              }
+            }
+
+            await sbAdjustGlobalBalance(-Number(totalUsdt.toFixed(2)));
+          }
+
+          // Reset form & multi-ticket state
+          const savedCount = cleaned.length;
+          const totalVes = cleaned.reduce((acc, it) => acc + it.precio, 0);
+          appState.selectedPendingIds = [];
+          cancelMultiTicketMode();
+          document.getElementById("expense-files").value = "";
+          document.getElementById("record-file-previews").innerHTML = "";
+          appState.recordCompressedFiles = [];
+          updateMultiTicketBar();
+
+          showToast(
+            appState.lang === "en"
+              ? `✅ Receipt saved with ${savedCount} items (VES ${formatNum(totalVes)}).`
+              : `✅ Ticket guardado con ${savedCount} producto(s) (VES ${formatNum(totalVes)}).`
+          );
+          await loadState(appState.selectedWeek);
+        } catch (err) {
+          showToast(err.message || "Error al guardar ticket.", "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "💾 " + t("btn_save_expense");
+        }
+        return;
+      }
+
+      // --- SINGLE EXPENSE MODE ---
       const name = document.getElementById("expense-name").value.trim();
       const priceVes = Number(
         document.getElementById("expense-price-ves").value

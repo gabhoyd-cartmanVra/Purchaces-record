@@ -1290,6 +1290,106 @@ def api_add_expense(
     return {"ok": True, "expense": inserted, "global_available_usdt": new_global_avail}
 
 
+@app.post("/api/week/{week_num}/expenses/batch")
+def api_add_expenses_batch(
+    week_num: int,
+    items_json: str = Form(...),
+    receipts: List[UploadFile] = File(default=[]),
+):
+    try:
+        raw_items = json.loads(items_json)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Formato de productos inválido.")
+    if not isinstance(raw_items, list) or not raw_items:
+        raise HTTPException(status_code=400, detail="Agrega al menos un producto al ticket.")
+
+    valid_items = []
+    for it in raw_items:
+        name = str(it.get("producto") or "").strip()
+        try:
+            precio = float(it.get("precio") or 0)
+        except Exception:
+            precio = 0.0
+        if not name or precio <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Cada producto del ticket debe tener nombre y monto mayor a 0 VES.",
+            )
+        valid_items.append(
+            {
+                "producto": name,
+                "precio": round(precio, 2),
+                "resolve_pending_id": it.get("resolve_pending_id"),
+                "inv_qty": int(it.get("inv_qty") or 0),
+                "inv_min": int(it.get("inv_min") or 2),
+                "inv_category": str(it.get("inv_category") or "General"),
+            }
+        )
+
+    rate = float(get_active_rate()["rate"])
+    current_week, _ = build_week_state(week_num, rate)
+
+    # Upload the receipt photo(s) ONCE and reuse the same URL(s) for all rows
+    receipt_urls = _store_uploaded_receipts(week_num, receipts)
+    factura_str = "|".join(receipt_urls) if receipt_urls else None
+    fecha_str = datetime.now().strftime("%Y-%m-%d")
+
+    total_ves = 0.0
+    total_usdt = 0.0
+    inserted_list = []
+
+    for it in valid_items:
+        p_ves = it["precio"]
+        p_usdt = round(p_ves / rate, 2) if rate > 0 else 0.0
+        inserted = supabase_gw.insert_expense(
+            week_num=week_num,
+            producto=it["producto"],
+            precio=p_ves,
+            precio_usdt=p_usdt,
+            factura_str=factura_str,
+            fecha_str=fecha_str,
+        )
+        inserted_list.append(inserted)
+        total_ves += p_ves
+        total_usdt += p_usdt
+
+        pend_id = it.get("resolve_pending_id")
+        if pend_id is not None and str(pend_id).strip() != "":
+            try:
+                supabase_gw.mark_pending_purchased(
+                    int(pend_id),
+                    week_num=week_num,
+                    expense_id=inserted.get("id"),
+                )
+            except Exception:
+                pass
+
+        if it["inv_qty"] > 0:
+            try:
+                supabase_gw.upsert_inventory_in(
+                    name=it["producto"],
+                    qty=it["inv_qty"],
+                    category=it["inv_category"],
+                    min_stock=max(0, it["inv_min"]),
+                    user_name="Superusuario",
+                    week_num=week_num,
+                )
+            except Exception:
+                pass
+
+    new_global_avail = supabase_gw.adjust_global_available_balance(-round(total_usdt, 2))
+    current_week["total_gastado"] = round(float(current_week["total_gastado"]) + total_ves, 2)
+    current_week["presupuesto_disponible"] = new_global_avail
+    supabase_gw.upsert_week_row(current_week)
+
+    return {
+        "ok": True,
+        "expenses": inserted_list,
+        "count": len(inserted_list),
+        "global_available_usdt": new_global_avail,
+    }
+
+
 @app.put("/api/week/{week_num}/expenses/{expense_id}")
 def api_edit_expense(
     week_num: int,

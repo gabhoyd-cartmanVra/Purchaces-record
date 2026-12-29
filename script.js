@@ -191,7 +191,7 @@ const TRANSLATIONS = {
     ticket_badge: "🧾 Ticket",
     ticket_group_banner: (n, names) =>
       `🧾 Parte de un Ticket Múltiple (${n} productos): ${names}`,
-    ticket_pdf_header: (n) => `TICKET MÚLTIPLE · ${n} PRODUCTOS`,
+    ticket_pdf_header: (n, num) => `GASTO #${num} · ${n} PRODUCTOS`,
     cat_drinks: "Bebidas",
     cat_snacks: "Snacks",
     cat_coffee: "Café / Cocina",
@@ -369,7 +369,7 @@ const TRANSLATIONS = {
     ticket_badge: "🧾 Receipt",
     ticket_group_banner: (n, names) =>
       `🧾 Part of a Multi-Item Receipt (${n} items): ${names}`,
-    ticket_pdf_header: (n) => `MULTI-ITEM RECEIPT · ${n} ITEMS`,
+    ticket_pdf_header: (n, num) => `EXPENSE #${num} · ${n} ITEMS`,
     cat_drinks: "Drinks",
     cat_snacks: "Snacks",
     cat_coffee: "Coffee / Kitchen",
@@ -2186,24 +2186,131 @@ function renderEditSection() {
   emptyEl.classList.add("hidden");
   wrapper.classList.remove("hidden");
 
+  const groups = groupExpensesByTicket(gastos);
   const prevId = Number(selectEl.value);
-  selectEl.innerHTML = gastos
-    .map(
-      (g, idx) =>
-        `<option value="${g.id}">${idx + 1}. ${escapeHtml(g.producto)} — VES ${formatNum(g.precio)}</option>`
-    )
+
+  selectEl.innerHTML = groups
+    .map((grp, idx) => {
+      const lead = grp.items[0];
+      if (grp.isMulti) {
+        const names = grp.items.map((x) => x.producto).join(", ");
+        const totalVes = grp.items.reduce((acc, x) => acc + (Number(x.precio) || 0), 0);
+        return `<option value="${lead.id}">${idx + 1}. 🧾 ${escapeHtml(names)} (${grp.items.length}) — VES ${formatNum(totalVes)}</option>`;
+      }
+      return `<option value="${lead.id}">${idx + 1}. ${escapeHtml(lead.producto)} — VES ${formatNum(lead.precio)}</option>`;
+    })
     .join("");
 
-  const exists = gastos.some((g) => Number(g.id) === prevId);
-  const activeId = exists ? prevId : gastos[0].id;
+  // Map previous selected expense ID to its group lead ID so switching stays inside the same group
+  const matchedGroup = groups.find((grp) =>
+    grp.items.some((x) => Number(x.id) === prevId)
+  );
+  const activeId = matchedGroup ? matchedGroup.items[0].id : groups[0].items[0].id;
   selectEl.value = String(activeId);
   populateEditFormForId(activeId);
 }
+
+function updateEditGroupTotals() {
+  let totalVes = 0;
+  (appState.editingGroupItems || []).forEach((row) => {
+    totalVes += Number(row.precio) || 0;
+  });
+  const totalUsdt = appState.rate > 0 ? totalVes / appState.rate : 0;
+  const vesEl = document.getElementById("edit-group-total-ves");
+  const usdtEl = document.getElementById("edit-group-total-usdt");
+  if (vesEl) vesEl.textContent = `VES ${formatNum(totalVes)}`;
+  if (usdtEl) usdtEl.textContent = `$${formatNum(totalUsdt)} USDT`;
+}
+
+window.updateEditGroupField = function (idx, field, value) {
+  const row = (appState.editingGroupItems || [])[idx];
+  if (!row) return;
+  if (field === "precio") {
+    row.precio = Number(value) || 0;
+    updateEditGroupTotals();
+  } else {
+    row[field] = value;
+  }
+};
 
 function populateEditFormForId(expenseId) {
   const gastos = (appState.weekData && appState.weekData.gastos) || [];
   const target = gastos.find((g) => Number(g.id) === Number(expenseId));
   if (!target) return;
+
+  const groups = groupExpensesByTicket(gastos);
+  const grp = groups.find((x) => x.items.some((it) => Number(it.id) === Number(expenseId)));
+  const isMulti = Boolean(grp && grp.isMulti);
+
+  const singleForm = document.getElementById("form-edit-expense");
+  const groupForm = document.getElementById("form-edit-group");
+  const groupBanner = document.getElementById("edit-ticket-group-banner");
+  const groupText = document.getElementById("edit-ticket-group-text");
+  const groupDelBtn = document.getElementById("btn-delete-ticket-group");
+
+  if (isMulti) {
+    singleForm?.classList.add("hidden");
+    groupForm?.classList.remove("hidden");
+
+    const names = grp.items.map((x) => x.producto).join(", ");
+    if (groupBanner && groupText && groupDelBtn) {
+      groupText.textContent = t("ticket_group_banner", grp.items.length, names);
+      groupDelBtn.onclick = () => window.handleDeleteTicketGroup(grp.groupKey);
+      groupBanner.classList.remove("hidden");
+    }
+
+    appState.editingGroupItems = grp.items.map((it) => ({
+      id: it.id,
+      producto: it.producto || "",
+      precio: Number(it.precio) || 0,
+      old_usdt: Number(it.precio_usdt) || 0,
+      factura: getExpenseReceiptsList(it).join("|") || null,
+    }));
+
+    const rowsEl = document.getElementById("edit-group-rows");
+    if (rowsEl) {
+      rowsEl.innerHTML = appState.editingGroupItems
+        .map(
+          (row, idx) => `
+          <div class="multi-ticket-row" style="grid-template-columns: 1.5fr 140px;">
+            <div>
+              <label class="form-label">${idx + 1}. ${escapeHtml(t("lbl_product_name"))}</label>
+              <input type="text" class="form-input" value="${escapeAttr(row.producto)}" oninput="updateEditGroupField(${idx}, 'producto', this.value)" required />
+            </div>
+            <div>
+              <label class="form-label">${escapeHtml(t("ticket_price_lbl"))}</label>
+              <input type="number" class="form-input mono" min="0.01" step="0.01" value="${row.precio}" oninput="updateEditGroupField(${idx}, 'precio', this.value)" required />
+            </div>
+          </div>
+        `
+        )
+        .join("");
+    }
+    updateEditGroupTotals();
+
+    const grpRecEl = document.getElementById("edit-group-receipts");
+    if (grpRecEl) {
+      const shared = grp.sharedUrls || [];
+      if (shared.length === 0) {
+        grpRecEl.innerHTML = `<span class="card-subtitle">${t("no_curr_receipts")}</span>`;
+      } else {
+        grpRecEl.innerHTML = shared
+          .map((rFile, i) => {
+            const shortName = stripUrlQuery(rFile).split("/").pop();
+            return `<button type="button" class="receipt-chip" onclick="openReceiptModal('${escapeAttr(rFile)}', '${escapeAttr(names)}')">${t("view_curr_chip", i + 1, escapeHtml(shortName))}</button>`;
+          })
+          .join("");
+      }
+    }
+    return;
+  }
+
+  // Single expense mode
+  appState.editingGroupItems = [];
+  groupForm?.classList.add("hidden");
+  groupBanner?.classList.add("hidden");
+  singleForm?.classList.remove("hidden");
+  if (groupDelBtn) groupDelBtn.onclick = null;
 
   document.getElementById("edit-expense-name").value = target.producto || "";
   document.getElementById("edit-expense-price").value = target.precio || 0;
@@ -2211,38 +2318,17 @@ function populateEditFormForId(expenseId) {
   document.getElementById("edit-file-previews").innerHTML = "";
   document.getElementById("edit-expense-files").value = "";
 
-  const receipts = Array.isArray(target.facturas)
-    ? target.facturas.filter(Boolean)
-    : target.factura
-    ? [target.factura]
-    : [];
-
+  const receipts = getExpenseReceiptsList(target);
   const currContainer = document.getElementById("edit-current-receipts");
   if (receipts.length === 0) {
     currContainer.innerHTML = `<span class="card-subtitle">${t("no_curr_receipts")}</span>`;
   } else {
     currContainer.innerHTML = receipts
       .map((rFile, i) => {
-        const shortName = rFile.split("/").pop();
+        const shortName = stripUrlQuery(rFile).split("/").pop();
         return `<button type="button" class="receipt-chip" onclick="openReceiptModal('${escapeAttr(rFile)}', '${escapeAttr(target.producto)}')">${t("view_curr_chip", i + 1, escapeHtml(shortName))}</button>`;
       })
       .join("");
-  }
-  const groupBanner = document.getElementById("edit-ticket-group-banner");
-  const groupText = document.getElementById("edit-ticket-group-text");
-  const groupDelBtn = document.getElementById("btn-delete-ticket-group");
-  const group = getTicketGroupForExpense(target, gastos);
-  if (groupBanner && groupText && groupDelBtn) {
-    if (group.length > 1) {
-      const names = group.map((x) => x.producto).join(", ");
-      groupText.textContent = t("ticket_group_banner", group.length, names);
-      const rKey = getExpenseReceiptKey(target);
-      groupDelBtn.onclick = () => window.handleDeleteTicketGroup(rKey);
-      groupBanner.classList.remove("hidden");
-    } else {
-      groupBanner.classList.add("hidden");
-      groupDelBtn.onclick = null;
-    }
   }
   updateLiveConversions();
 }
@@ -3206,7 +3292,7 @@ async function buildClientSidePdfDoc() {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(8.5);
         doc.setTextColor(3, 105, 161);
-        doc.text(t("ticket_pdf_header", items.length), leftX, y + 19);
+        doc.text(t("ticket_pdf_header", items.length, cardNumber), leftX, y + 19);
 
         let iy = y + 32;
         for (const it of items) {
@@ -3970,6 +4056,73 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
   // Edit Expense Submit
+  // Edit Group Submit (updates all items in the grouped purchase & adjusts balance)
+  document
+    .getElementById("form-edit-group")
+    ?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rows = appState.editingGroupItems || [];
+      if (rows.length === 0) return;
+
+      const cleaned = rows.map((r) => ({
+        ...r,
+        producto: String(r.producto || "").trim(),
+        precio: Number(r.precio) || 0,
+      }));
+      if (cleaned.some((r) => !r.producto || r.precio <= 0)) {
+        showToast(
+          appState.lang === "en"
+            ? "Each item needs a name and amount > 0 VES."
+            : "Cada producto debe tener nombre y monto mayor a 0 VES.",
+          "error"
+        );
+        return;
+      }
+
+      const btn = document.getElementById("btn-update-group");
+      if (btn) btn.disabled = true;
+      try {
+        let totalDeltaUsdt = 0;
+        for (const row of cleaned) {
+          const newUsdt =
+            appState.rate > 0 ? Number((row.precio / appState.rate).toFixed(2)) : 0;
+          if (appState.backendMode === "fastapi") {
+            const fd = new FormData();
+            fd.append("producto", row.producto);
+            fd.append("precio", String(row.precio));
+            fd.append("keep_existing_receipts", "true");
+            const res = await fetch(
+              `/api/week/${appState.selectedWeek}/expenses/${row.id}`,
+              { method: "PUT", body: fd }
+            );
+            if (!res.ok) throw new Error(`Error actualizando "${row.producto}".`);
+          } else {
+            await sbUpdateExpense(
+              row.id,
+              row.producto,
+              row.precio,
+              newUsdt,
+              row.factura
+            );
+            totalDeltaUsdt += newUsdt - Number(row.old_usdt || 0);
+          }
+        }
+        if (appState.backendMode !== "fastapi" && Math.abs(totalDeltaUsdt) > 0.001) {
+          await sbAdjustGlobalBalance(-Number(totalDeltaUsdt.toFixed(2)));
+        }
+        showToast(
+          appState.lang === "en"
+            ? `✅ Updated grouped purchase (${cleaned.length} items).`
+            : `✅ Compra grupal actualizada (${cleaned.length} productos).`
+        );
+        await loadState(appState.selectedWeek);
+      } catch (err) {
+        showToast(err.message || "Error al actualizar compra grupal.", "error");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
   document
     .getElementById("form-edit-expense")
     .addEventListener("submit", async (e) => {

@@ -449,6 +449,29 @@
             </button>
           </div>
 
+          <form id="form-edit-group" class="hidden">
+            <div class="multi-ticket-section" style="margin-bottom: 14px;">
+              <div id="edit-group-rows" class="multi-ticket-rows" style="margin-top: 0;"></div>
+              <div class="multi-ticket-total-bar">
+                <span data-i18n="ticket_total_lbl">Total del ticket:</span>
+                <span class="mono" style="font-weight:700; color:var(--accent-primary);">
+                  <span id="edit-group-total-ves">VES 0.00</span> · <span id="edit-group-total-usdt">$0.00 USDT</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" data-i18n="lbl_curr_receipts">Comprobantes Actuales</label>
+              <div id="edit-group-receipts"></div>
+            </div>
+
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px;">
+              <button type="submit" id="btn-update-group" class="btn btn-primary" style="flex: 1;">
+                💾 <span data-i18n="btn_save_changes">Guardar Cambios</span>
+              </button>
+            </div>
+          </form>
+
           <form id="form-edit-expense">
             <div class="form-group">
               <label class="form-label" for="edit-expense-name" data-i18n="lbl_product_name">Insumo, Producto o Servicio</label>
@@ -690,6 +713,6 @@
   <!-- TOAST NOTIFICATIONS -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="script.js?v=20261229i"></script>
+  <script src="script.js?v=20261229j"></script>
 </body>
 </html>

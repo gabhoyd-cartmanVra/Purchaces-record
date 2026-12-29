@@ -1216,6 +1216,7 @@ function renderAll() {
     logoutBtn.classList.add("hidden");
     mobileNav.classList.add("hidden");
     if (roleBadge) roleBadge.classList.add("hidden");
+    renderWeekMiniCalendar("pub-week-mini-calendar", appState.realCurrentWeek || getISOWeekNumber(), true);
     renderPendingLists();
     renderPublicConsumption();
     return;

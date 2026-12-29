@@ -1301,10 +1301,10 @@ function applyRolePermissions() {
   if (actionsTh) actionsTh.classList.toggle("hidden", !admin);
 }
 
-function renderWeekMiniCalendar() {
-  const container = document.getElementById("week-mini-calendar");
+function renderWeekMiniCalendar(containerId = "week-mini-calendar", explicitWeekNum = null, showWeekTitle = false) {
+  const container = document.getElementById(containerId);
   if (!container) return;
-  const weekNum = Number(appState.selectedWeek || appState.realCurrentWeek || getISOWeekNumber());
+  const weekNum = Number(explicitWeekNum || appState.selectedWeek || appState.realCurrentWeek || getISOWeekNumber());
   const days = getISOWeekDates(weekNum);
   const isEn = appState.lang === "en";
 
@@ -1364,8 +1364,12 @@ function renderWeekMiniCalendar() {
     })
     .join("");
 
+  const headerText = showWeekTitle
+    ? `${isEn ? "Week" : "Semana"} ${weekNum} · ${rangeText}`
+    : rangeText;
+
   container.innerHTML = `
-    <div class="week-cal-range">${rangeText}</div>
+    <div class="week-cal-range">${headerText}</div>
     <div class="week-cal-grid">${cellsHtml}</div>
   `;
 }

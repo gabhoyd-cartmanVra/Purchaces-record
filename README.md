@@ -1,4 +1,4 @@
-# NXTsavings — Nextglobal Weekly Budget Record
+# NXTsavings — Nexxtglobal Weekly Budget Record
 
 Sistema de registro de caja chica semanal, control de remanente/ahorro en USDT y Bolívares (VES), carga de comprobantes con compresión inteligente para celular y generación de reportes ejecutivos en PDF.
 
@@ -7,8 +7,8 @@ Sistema de registro de caja chica semanal, control de remanente/ahorro en USDT y
 - **Motor Principal (`NXTsavings.py`)**: Backend en **FastAPI (Python)** con sincronización en tiempo real de la tasa **USDT/VES** desde **Binance P2P** (y respaldo automático en *AlCambio*).
 - **Interfaz Web Moderna y Móvil (PWA)**: Funciona de forma fluida desde cualquier teléfono o computadora sin recargas de página lentas.
 - **Compresión Automática de Comprobantes**: Al tomar foto de una factura desde el teléfono, la aplicación la optimiza automáticamente antes de subirla a **Supabase Storage** (`receipts`).
-- **Reportes Ejecutivos PDF y CSV**: Genera el reporte semanal en PDF con el logo de **Nextglobal**, tabla de métricas y fotos de los comprobantes incrustadas.
-- **Conexión Directa a Supabase**: Sincronizado con la base de datos de Nextglobal (`app_data` y bucket `receipts`) sin bloqueos por archivos `secrets.toml` locales.
+- **Reportes Ejecutivos PDF y CSV**: Genera el reporte semanal en PDF con el logo de **Nexxtglobal**, tabla de métricas y fotos de los comprobantes incrustadas.
+- **Conexión Directa a Supabase**: Sincronizado con la base de datos de Nexxtglobal (`app_data` y bucket `receipts`) sin bloqueos por archivos `secrets.toml` locales.
 
 ## 💻 ¿Cómo abrirlo en tu computadora sin usar la terminal de VS Code?
 

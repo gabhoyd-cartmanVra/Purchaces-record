@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>NXTsavings — Nextglobal Weekly Budget Record</title>
-  <meta name="description" content="Sistema de control de caja chica semanal, ahorros acumulados, sincronización de tasa USDT/VES y reportes PDF para Nextglobal." />
+  <title>NXTsavings — Nexxtglobal Weekly Budget Record</title>
+  <meta name="description" content="Sistema de control de caja chica semanal, ahorros acumulados, sincronización de tasa USDT/VES y reportes PDF para Nexxtglobal." />
   <meta name="theme-color" content="#0d1117" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261221b" />
+  <link rel="stylesheet" href="styles.css?v=20261229a" />
   <!-- Fallback libraries for static/GitHub Pages mode -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
@@ -24,7 +24,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <img id="header-logo" class="brand-logo hidden" alt="Nextglobal Logo" />
+        <img id="header-logo" class="brand-logo hidden" alt="Nexxtglobal Logo" />
         <div class="brand-text">
           <h1>NXTsavings</h1>
           <span data-i18n="brand_sub">Nexxtglobal Weekly Budget Record</span>
@@ -359,6 +359,9 @@
           </div>
 
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button type="button" id="btn-share-whatsapp" class="btn btn-whatsapp">
+              📲 <span data-i18n="btn_share_whatsapp">Enviar a WhatsApp</span>
+            </button>
             <button type="button" id="btn-preview-pdf" class="btn btn-secondary">
               🔍 <span data-i18n="btn_preview_pdf">Vista Previa PDF</span>
             </button>
@@ -650,6 +653,6 @@
   <!-- TOAST NOTIFICATIONS -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="script.js?v=20261221b"></script>
+  <script src="script.js?v=20261229a"></script>
 </body>
 </html>

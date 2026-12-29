@@ -33,7 +33,7 @@ from reportlab.platypus import (
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 # ==============================================================================
-# NEXTGLOBAL CONFIGURATION & STORAGE SETUP
+# NEXXTGLOBAL CONFIGURATION & STORAGE SETUP
 # ==============================================================================
 BASE_DIR = Path(__file__).resolve().parent
 CARPETA_ADJUNTOS = BASE_DIR / "adjuntos"
@@ -54,7 +54,7 @@ STORAGE_BUCKET = "recibos"
 
 class SupabaseRelationalGateway:
     """
-    Direct HTTP client for Nextglobal's real Supabase schema:
+    Direct HTTP client for Nexxtglobal's real Supabase schema:
       - Table 'semanas' (numero=0 stores global Saldo Disponible state; numero>=41 stores each week)
       - Table 'gastos' (id, semana_numero, producto, precio, precio_usdt, factura, fecha)
       - Table 'pending_purchases' (id, item, priority, notes, date_added)
@@ -456,7 +456,7 @@ if LOGO_PDF_FILE.exists():
 # FASTAPI APPLICATION INITIALIZATION
 # ==============================================================================
 app = FastAPI(
-    title="NXTsavings — Nextglobal Weekly Budget Record",
+    title="NXTsavings — Nexxtglobal Weekly Budget Record",
     description="Sistema ágil de registro de caja chica, control semanal en USDT/VES y reportes PDF.",
     version="---" #ejemplo 2.0.1,
 )
@@ -1393,7 +1393,7 @@ def api_download_pdf(week_num: int, lang: str = Query(default="es")):
     rate = float(get_active_rate()["rate"])
     current_week, global_avail = build_week_state(week_num, rate)
     pdf_bytes = generate_pdf_report(current_week, global_avail, rate, lang=lang)
-    filename = f"Nextglobal_Expense_Report_Week_{week_num}.pdf"
+    filename = f"Nexxtglobal_Expense_Report_Week_{week_num}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -1419,7 +1419,7 @@ def api_download_csv(week_num: int):
         )
 
     csv_bytes = "\n".join(lines).encode("utf-8")
-    filename = f"Nextglobal_Expenses_Week_{week_num}.csv"
+    filename = f"Nexxtglobal_Expenses_Week_{week_num}.csv"
     return Response(
         content=csv_bytes,
         media_type="text/csv; charset=utf-8",

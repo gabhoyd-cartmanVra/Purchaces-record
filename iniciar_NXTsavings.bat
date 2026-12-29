@@ -1,5 +1,5 @@
 @echo off
-title NXTsavings - Nextglobal Weekly Budget
+title NXTsavings - Nexxtglobal Weekly Budget
 cd /d "%~dp0"
 echo ========================================================
 echo   Iniciando NXTsavings (Nexxtglobal Weekly Budget)

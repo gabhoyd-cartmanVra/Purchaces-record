@@ -234,6 +234,16 @@ html, body {
   filter: brightness(1.06);
 }
 
+.btn-whatsapp {
+  background-color: rgba(37, 211, 102, 0.16);
+  color: #86efac;
+  border-color: rgba(37, 211, 102, 0.4);
+}
+
+.btn-whatsapp:hover:not(:disabled) {
+  background-color: rgba(37, 211, 102, 0.26);
+}
+
 .btn-danger {
   background-color: var(--status-danger-soft);
   color: #fca5a5;

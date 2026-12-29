@@ -1,6 +1,6 @@
 /* ==========================================================================
    NXTsavings — Frontend Application Controller
-   Connected to Nextglobal's real Supabase tables:
+   Connected to Nexxtglobal's real Supabase tables:
      - semanas (numero=0 for Global Saldo Disponible; numero>=41 for each week)
      - gastos (id, semana_numero, producto, precio, precio_usdt, factura, fecha)
      - pending_purchases (id, item, priority, notes, date_added)
@@ -186,6 +186,10 @@ const TRANSLATIONS = {
     summary_sub: "Descarga o previsualiza el reporte PDF con las fotos de facturas incrustadas.",
     btn_preview_pdf: "Vista Previa PDF",
     btn_download_pdf: "Descargar PDF",
+    btn_share_whatsapp: "Enviar a WhatsApp",
+    wa_header: (w) => `🛒 *Compras Nexxtglobal — Semana ${w}*`,
+    wa_footer: "📦 _Inventario actualizado._",
+    wa_empty: "No hay compras registradas en esta semana para compartir.",
     empty_summary: "No hay gastos registrados en esta semana todavía.",
     tbl_col_item: "Insumo / Servicio",
     tbl_col_ves: "Monto (VES)",
@@ -223,7 +227,7 @@ const TRANSLATIONS = {
     rate_last_sync_prefix: "Última sincronización:",
     btn_close_modal: "✕ Cerrar",
     pdf_modal_heading: "Vista Previa del Reporte PDF",
-    toast_login_ok: "✅ Bienvenido al portal Nextglobal.",
+    toast_login_ok: "✅ Bienvenido al portal Nexxtglobal.",
     toast_logout: "Sesión cerrada.",
     toast_auth_err: "Contraseña incorrecta. Intenta de nuevo.",
     toast_max_photos: "Máximo 2 comprobantes por gasto. Se tomarán los primeros 2.",
@@ -347,6 +351,10 @@ const TRANSLATIONS = {
     summary_sub: "Download or preview the PDF report with embedded invoice photos.",
     btn_preview_pdf: "PDF Preview",
     btn_download_pdf: "Download PDF",
+    btn_share_whatsapp: "Send to WhatsApp",
+    wa_header: (w) => `🛒 *Nexxtglobal Purchases — Week ${w}*`,
+    wa_footer: "📦 _Inventory updated._",
+    wa_empty: "No purchases recorded for this week to share.",
     empty_summary: "No expenses recorded for this week yet.",
     tbl_col_item: "Item / Service",
     tbl_col_ves: "Amount (VES)",
@@ -384,7 +392,7 @@ const TRANSLATIONS = {
     rate_last_sync_prefix: "Last sync:",
     btn_close_modal: "✕ Close",
     pdf_modal_heading: "PDF Report Preview",
-    toast_login_ok: "✅ Welcome to the Nextglobal portal.",
+    toast_login_ok: "✅ Welcome to the Nexxtglobal portal.",
     toast_logout: "Session closed.",
     toast_auth_err: "Incorrect password. Please try again.",
     toast_max_photos: "Maximum 2 receipts per expense. The first 2 will be processed.",
@@ -1246,6 +1254,9 @@ function applyRolePermissions() {
 
   const invActionsTh = document.getElementById("inv-actions-th");
   if (invActionsTh) invActionsTh.classList.toggle("hidden", !admin);
+
+  const shareWaBtn = document.getElementById("btn-share-whatsapp");
+  if (shareWaBtn) shareWaBtn.classList.toggle("hidden", !admin);
 
   const restrictedTabs = ["tab-record", "tab-edit", "tab-settings"];
   document.querySelectorAll(".tab-btn, .mobile-nav-btn").forEach((btn) => {
@@ -2392,7 +2403,7 @@ async function generateClientSidePdf() {
   const doc = await buildClientSidePdfDoc();
   if (doc) {
     const wNum = (appState.weekData && appState.weekData.numero) || "report";
-    doc.save(`Nextglobal_Expense_Report_Week_${wNum}.pdf`);
+    doc.save(`Nexxtglobal_Expense_Report_Week_${wNum}.pdf`);
   }
 }
 
@@ -2947,6 +2958,56 @@ document.addEventListener("DOMContentLoaded", () => {
       );
       window.handleDeleteExpense(expenseId);
     });
+
+  // Share purchases list to WhatsApp (admin only — no prices, no link)
+  const btnShareWhatsapp = document.getElementById("btn-share-whatsapp");
+  if (btnShareWhatsapp) {
+    btnShareWhatsapp.addEventListener("click", () => {
+      if (!isAdmin()) {
+        showToast(t("viewer_denied_toast"), "error");
+        return;
+      }
+      const gastos = (appState.weekData && appState.weekData.gastos) || [];
+      if (gastos.length === 0) {
+        showToast(t("wa_empty"), "error");
+        return;
+      }
+
+      const weekNum = appState.selectedWeek;
+      const qtyByName = {};
+      (appState.inventoryLogs || []).forEach((l) => {
+        if (l.action === "in" && Number(l.week_num) === Number(weekNum)) {
+          const key = String(l.item_name || "").trim().toLowerCase();
+          if (key) {
+            qtyByName[key] = (qtyByName[key] || 0) + (Number(l.qty) || 0);
+          }
+        }
+      });
+
+      const seenNames = new Set();
+      const bulletLines = [];
+      gastos.forEach((g) => {
+        const cleanName = String(g.producto || "").trim();
+        if (!cleanName) return;
+        const key = cleanName.toLowerCase();
+        if (seenNames.has(key)) return;
+        seenNames.add(key);
+        const qty = qtyByName[key];
+        bulletLines.push(qty ? `• ${cleanName} x${qty}` : `• ${cleanName}`);
+      });
+
+      const message = [
+        t("wa_header", weekNum),
+        "",
+        ...bulletLines,
+        "",
+        t("wa_footer"),
+      ].join("\n");
+
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+    });
+  }
 
   // Download PDF & Preview PDF
   const btnDownloadPdf = document.getElementById("btn-download-pdf");

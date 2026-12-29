@@ -857,11 +857,12 @@ async function sbDeletePending(id) {
   );
 }
 
-async function sbMarkPendingPurchased(id, weekNum = null) {
+async function sbMarkPendingPurchased(id, weekNum = null, expenseId = null) {
   const meta = {
     status: "purchased",
     purchased_at: todayDateStr(),
     week: weekNum ? Number(weekNum) : null,
+    expense_id: expenseId ? Number(expenseId) : null,
   };
   const res = await fetch(
     `${NG_SUPABASE_URL}/rest/v1/pending_purchases?id=eq.${Number(id)}`,
@@ -872,6 +873,18 @@ async function sbMarkPendingPurchased(id, weekNum = null) {
     }
   );
   if (!res.ok) throw new Error("Error actualizando estado de compra en Supabase.");
+}
+
+async function sbUnmarkPendingPurchased(id) {
+  const res = await fetch(
+    `${NG_SUPABASE_URL}/rest/v1/pending_purchases?id=eq.${Number(id)}`,
+    {
+      method: "PATCH",
+      headers: sbHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ notes: "" }),
+    }
+  );
+  if (!res.ok) throw new Error("Error revirtiendo estado del insumo en Supabase.");
 }
 
 async function sbListInventory() {
@@ -1810,7 +1823,7 @@ function renderPendingLists() {
                 ${
                   admin
                     ? `<div style="display:flex; align-items:center; gap:5px;">
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="prefillExpenseFromPending(${it.id})" title="✅">✅</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="handleUnmarkPendingPurchase(${it.id})" title="${appState.lang === "en" ? "Undo purchase (delete expense, revert inventory & return to pending)" : "Deshacer compra (eliminar gasto, revertir inventario y devolver a pendientes)"}">❌</button>
                         <button type="button" class="btn btn-danger btn-sm" onclick="handleDeletePending(${it.id})" title="🗑️">🗑️</button>
                       </div>`
                     : ""
@@ -2470,6 +2483,89 @@ window.handleDeleteInventory = async function (itemId) {
     await loadState(appState.selectedWeek);
   } catch (err) {
     showToast(err.message || "Error al eliminar producto.", "error");
+  }
+};
+
+window.handleUnmarkPendingPurchase = async function (pendingId) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
+  const item = (appState.pendingPurchases || []).find(
+    (p) => Number(p.id) === Number(pendingId)
+  );
+  if (!item) return;
+
+  const confirmMsg =
+    appState.lang === "en"
+      ? `Undo purchase "${item.item}"? This will delete its expense record, refund the weekly balance, revert its inventory entry, and move it back to Pending.`
+      : `¿Deshacer la compra "${item.item}"? Se eliminará el gasto registrado, se reintegrará el saldo de la semana, se revertirá el inventario y volverá a Compras Pendientes.`;
+  if (!confirm(confirmMsg)) return;
+
+  try {
+    let revertedQty = 0;
+    let deletedExpense = false;
+
+    if (appState.backendMode === "fastapi") {
+      const res = await fetch(
+        `/api/pending/${pendingId}/revert?week=${appState.selectedWeek}`,
+        { method: "POST" }
+      );
+      if (!res.ok) throw new Error("Error al deshacer la compra.");
+      const data = await res.json().catch(() => ({}));
+      revertedQty = Number(data.reverted_inventory_qty || 0);
+      deletedExpense = Boolean(data.deleted_expense);
+    } else {
+      const meta = parsePendingMeta(item.notes);
+      const targetWeek = Number(meta.week || appState.selectedWeek || appState.realCurrentWeek);
+      const gastos =
+        Number(targetWeek) === Number(appState.selectedWeek) && appState.weekData
+          ? appState.weekData.gastos || []
+          : await sbGetExpensesForWeek(targetWeek);
+
+      let targetExpense = null;
+      if (meta.expense_id) {
+        targetExpense = gastos.find((g) => Number(g.id) === Number(meta.expense_id)) || null;
+      }
+      if (!targetExpense) {
+        const cleanName = String(item.item || "").trim().toLowerCase();
+        const matches = gastos.filter(
+          (g) => String(g.producto || "").trim().toLowerCase() === cleanName
+        );
+        if (matches.length > 0) targetExpense = matches[matches.length - 1];
+      }
+
+      if (targetExpense) {
+        await sbDeleteExpense(targetExpense.id);
+        await sbAdjustGlobalBalance(Number(targetExpense.precio_usdt || 0));
+        deletedExpense = true;
+        try {
+          revertedQty = await sbRevertInventoryForExpense(
+            targetExpense.producto,
+            targetWeek
+          );
+        } catch (_) {}
+      }
+
+      await sbUnmarkPendingPurchased(pendingId);
+    }
+
+    const details = [];
+    if (deletedExpense) {
+      details.push(appState.lang === "en" ? "expense deleted & balance refunded" : "gasto eliminado y saldo reintegrado");
+    }
+    if (revertedQty > 0) {
+      details.push(appState.lang === "en" ? `-${revertedQty} inventory` : `-${revertedQty} inventario`);
+    }
+    const suffix = details.length > 0 ? ` (${details.join(", ")})` : "";
+    showToast(
+      appState.lang === "en"
+        ? `↩️ "${item.item}" moved back to Pending${suffix}.`
+        : `↩️ "${item.item}" volvió a Compras Pendientes${suffix}.`
+    );
+    await loadState(appState.selectedWeek);
+  } catch (err) {
+    showToast(err.message || "Error al deshacer la compra.", "error");
   }
 };
 

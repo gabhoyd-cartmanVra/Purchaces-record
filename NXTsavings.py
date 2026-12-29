@@ -262,6 +262,12 @@ class SupabaseRelationalGateway:
         )
         return res.status_code in (200, 204)
 
+    def unmark_pending_purchased(self, pending_id: int) -> bool:
+        url = f"{self.base_url}/rest/v1/pending_purchases?id=eq.{int(pending_id)}"
+        headers = self._headers({"Content-Type": "application/json"})
+        res = requests.patch(url, json={"notes": ""}, headers=headers, timeout=6)
+        return res.status_code in (200, 204)
+
     # --- INVENTORY & CONSUMPTION LOGS (TABLES inventory, inventory_logs) ---
     def list_inventory(self) -> List[dict]:
         try:
@@ -1133,6 +1139,60 @@ def api_delete_pending(item_id: int):
 def api_mark_pending_purchased(item_id: int, week: Optional[int] = Query(default=None)):
     supabase_gw.mark_pending_purchased(item_id, week_num=week)
     return {"ok": True, "pending_purchases": supabase_gw.list_pending()}
+
+
+@app.post("/api/pending/{item_id}/revert")
+def api_revert_pending_purchase(item_id: int, week: Optional[int] = Query(default=None)):
+    pending_list = supabase_gw.list_pending()
+    pending = next((p for p in pending_list if int(p.get("id", -1)) == int(item_id)), None)
+    if not pending:
+        raise HTTPException(status_code=404, detail="Producto pendiente no encontrado.")
+
+    meta = {}
+    notes_raw = str(pending.get("notes") or "").strip()
+    if notes_raw.startswith("{"):
+        try:
+            meta = json.loads(notes_raw)
+        except Exception:
+            meta = {}
+
+    target_week = int(meta.get("week") or week or get_current_real_week())
+    rate = float(get_active_rate()["rate"])
+    current_week, _ = build_week_state(target_week, rate)
+    gastos = current_week.get("gastos", [])
+
+    target_expense = None
+    exp_id = meta.get("expense_id")
+    if exp_id is not None:
+        target_expense = next((g for g in gastos if int(g.get("id", -1)) == int(exp_id)), None)
+    if target_expense is None:
+        p_name = (pending.get("item") or "").strip().lower()
+        matches = [g for g in gastos if (g.get("producto") or "").strip().lower() == p_name]
+        if matches:
+            target_expense = matches[-1]
+
+    reverted_qty = 0
+    refunded_usdt = 0.0
+    if target_expense is not None:
+        refunded_usdt = float(target_expense.get("precio_usdt", 0.0))
+        supabase_gw.delete_expense_by_id(int(target_expense["id"]))
+        supabase_gw.adjust_global_available_balance(refunded_usdt)
+        try:
+            reverted_qty = supabase_gw.revert_inventory_for_expense(
+                target_expense.get("producto", ""), target_week
+            )
+        except Exception:
+            pass
+        build_week_state(target_week, rate)
+
+    supabase_gw.unmark_pending_purchased(item_id)
+    return {
+        "ok": True,
+        "deleted_expense": target_expense is not None,
+        "refunded_usdt": round(refunded_usdt, 2),
+        "reverted_inventory_qty": reverted_qty,
+        "pending_purchases": supabase_gw.list_pending(),
+    }
 
 
 @app.get("/api/inventory")

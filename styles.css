@@ -797,6 +797,33 @@ table.data-table tr:hover td {
   color: var(--text-secondary);
 }
 
+.ticket-purchased-group {
+  background: rgba(56, 189, 248, 0.05);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ticket-purchased-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed rgba(56, 189, 248, 0.28);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.ticket-purchased-group .pending-row.is-purchased {
+  padding: 6px 8px;
+  background: rgba(16, 185, 129, 0.06);
+}
+
 .pending-section-divider {
   font-size: 0.72rem;
   font-weight: 700;

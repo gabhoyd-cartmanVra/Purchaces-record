@@ -65,6 +65,7 @@ function parsePendingMeta(notes) {
           purchased_at: parsed.purchased_at || "",
           week: parsed.week || null,
           expense_id: parsed.expense_id || null,
+          ticket_id: parsed.ticket_id || null,
         };
       }
     } catch (_) {
@@ -72,6 +73,20 @@ function parsePendingMeta(notes) {
     }
   }
   return { purchased: false };
+}
+
+function getFileExt(fileRef) {
+  const clean = String(fileRef || "").split("?")[0].split("#")[0];
+  return (clean.split(".").pop() || "").toLowerCase();
+}
+
+function stripUrlQuery(url) {
+  return String(url || "").split("?")[0].split("#")[0];
+}
+
+function getTicketIdFromUrl(url) {
+  const m = String(url || "").match(/[?&]ticket=([^&|#]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
 }
 
 // ==========================================================================
@@ -857,12 +872,13 @@ async function sbDeletePending(id) {
   );
 }
 
-async function sbMarkPendingPurchased(id, weekNum = null, expenseId = null) {
+async function sbMarkPendingPurchased(id, weekNum = null, expenseId = null, ticketId = null) {
   const meta = {
     status: "purchased",
     purchased_at: todayDateStr(),
     week: weekNum ? Number(weekNum) : null,
     expense_id: expenseId ? Number(expenseId) : null,
+    ticket_id: ticketId || null,
   };
   const res = await fetch(
     `${NG_SUPABASE_URL}/rest/v1/pending_purchases?id=eq.${Number(id)}`,
@@ -1093,21 +1109,151 @@ async function sbRevertInventoryForExpense(itemName, weekNum) {
   return revertQty;
 }
 
+function getExpenseReceiptsList(g) {
+  if (!g) return [];
+  if (Array.isArray(g.facturas)) return g.facturas.filter(Boolean).map(String);
+  if (g.factura) {
+    return String(g.factura)
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function getExpenseTicketId(g) {
+  const recs = getExpenseReceiptsList(g);
+  for (const url of recs) {
+    const tid = getTicketIdFromUrl(url);
+    if (tid) return tid;
+  }
+  return "";
+}
+
+function groupExpensesByTicket(gastos) {
+  const list = Array.isArray(gastos) ? gastos : [];
+  if (list.length === 0) return [];
+
+  // Build union-find across expenses that share a ticket_id OR share a normalized receipt URL
+  const parent = list.map((_, i) => i);
+  const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const ticketFirstIdx = new Map();
+  const urlFirstIdx = new Map();
+  const urlExpenseCount = new Map();
+
+  list.forEach((g, idx) => {
+    const tid = getExpenseTicketId(g);
+    if (tid) {
+      if (ticketFirstIdx.has(tid)) union(ticketFirstIdx.get(tid), idx);
+      else ticketFirstIdx.set(tid, idx);
+    }
+
+    const seenForThisExpense = new Set();
+    for (const u of getExpenseReceiptsList(g)) {
+      const clean = stripUrlQuery(u);
+      if (!clean || seenForThisExpense.has(clean)) continue;
+      seenForThisExpense.add(clean);
+      urlExpenseCount.set(clean, (urlExpenseCount.get(clean) || 0) + 1);
+      if (urlFirstIdx.has(clean)) union(urlFirstIdx.get(clean), idx);
+      else urlFirstIdx.set(clean, idx);
+    }
+  });
+
+  const buckets = new Map();
+  list.forEach((g, idx) => {
+    const root = find(idx);
+    if (!buckets.has(root)) buckets.set(root, []);
+    buckets.get(root).push(g);
+  });
+
+  const groups = [];
+  for (const items of buckets.values()) {
+    const isMulti = items.length > 1;
+    const explicitTid = items.map(getExpenseTicketId).find(Boolean) || "";
+
+    if (!isMulti) {
+      const ownUrls = getExpenseReceiptsList(items[0]);
+      groups.push({
+        groupKey: explicitTid || `single_${items[0].id}`,
+        ticketId: explicitTid,
+        isMulti: false,
+        items,
+        sharedUrls: [],
+        ownUrlsById: { [items[0].id]: ownUrls },
+      });
+      continue;
+    }
+
+    // Identify shared URLs (either tagged with ?ticket= OR appearing on >=2 items in the group)
+    const countInGroup = new Map();
+    const canonicalByClean = new Map();
+    for (const it of items) {
+      const seenClean = new Set();
+      for (const u of getExpenseReceiptsList(it)) {
+        const clean = stripUrlQuery(u);
+        if (!clean) continue;
+        if (!canonicalByClean.has(clean)) canonicalByClean.set(clean, u);
+        if (!seenClean.has(clean)) {
+          seenClean.add(clean);
+          countInGroup.set(clean, (countInGroup.get(clean) || 0) + 1);
+        }
+      }
+    }
+
+    const sharedCleanSet = new Set();
+    for (const [clean, cnt] of countInGroup.entries()) {
+      const canon = canonicalByClean.get(clean);
+      if (cnt >= 2 || getTicketIdFromUrl(canon)) {
+        sharedCleanSet.add(clean);
+      }
+    }
+
+    const sharedUrls = Array.from(sharedCleanSet).map((c) => canonicalByClean.get(c));
+    const ownUrlsById = {};
+    for (const it of items) {
+      const seenOwn = new Set();
+      const own = [];
+      for (const u of getExpenseReceiptsList(it)) {
+        const clean = stripUrlQuery(u);
+        if (!clean || sharedCleanSet.has(clean) || seenOwn.has(clean)) continue;
+        seenOwn.add(clean);
+        own.push(u);
+      }
+      ownUrlsById[it.id] = own;
+    }
+
+    const firstSharedClean = sharedUrls.length > 0 ? stripUrlQuery(sharedUrls[0]) : "";
+    groups.push({
+      groupKey: explicitTid || firstSharedClean || `grp_${items[0].id}`,
+      ticketId: explicitTid,
+      isMulti: true,
+      items,
+      sharedUrls,
+      ownUrlsById,
+    });
+  }
+  return groups;
+}
+
 function getExpenseReceiptKey(g) {
-  const raw = Array.isArray(g && g.facturas)
-    ? g.facturas.filter(Boolean)
-    : g && g.factura
-    ? String(g.factura).split("|").map((s) => s.trim()).filter(Boolean)
-    : [];
-  return raw.join("|");
+  const gastos = (appState.weekData && appState.weekData.gastos) || [g];
+  const groups = groupExpensesByTicket(gastos);
+  const found = groups.find((grp) => grp.items.some((x) => Number(x.id) === Number(g.id)));
+  if (found) return found.groupKey;
+  return getExpenseReceiptsList(g).map(stripUrlQuery).join("|");
 }
 
 function getTicketGroupForExpense(expense, allGastos = null) {
   const gastos = allGastos || (appState.weekData && appState.weekData.gastos) || [];
-  const key = getExpenseReceiptKey(expense);
-  if (!key) return [expense];
-  const group = gastos.filter((g) => getExpenseReceiptKey(g) === key);
-  return group.length > 1 ? group : [expense];
+  const groups = groupExpensesByTicket(gastos);
+  const found = groups.find((grp) => grp.items.some((x) => Number(x.id) === Number(expense.id)));
+  return found ? found.items : [expense];
 }
 
 async function fetchLiveRateClient() {
@@ -1806,12 +1952,53 @@ function renderPendingLists() {
         })
         .join("");
 
-      const purchasedHtml =
-        sbPurchasedItems.length > 0
-          ? `<div class="pending-section-divider">${purchasedDividerLabel(targetSbWeek, sbPurchasedItems.length)}</div>` +
-            sbPurchasedItems
-              .map(
-                (it) => `
+      let purchasedHtml = "";
+      if (sbPurchasedItems.length > 0) {
+        const groupedPurchased = [];
+        const tidMap = new Map();
+        for (const it of sbPurchasedItems) {
+          const tid = it._meta && it._meta.ticket_id ? String(it._meta.ticket_id) : "";
+          if (tid && tidMap.has(tid)) {
+            groupedPurchased[tidMap.get(tid)].items.push(it);
+          } else {
+            if (tid) tidMap.set(tid, groupedPurchased.length);
+            groupedPurchased.push({ tid, items: [it] });
+          }
+        }
+
+        const blocks = groupedPurchased
+          .map((grp) => {
+            if (grp.items.length > 1 && grp.tid) {
+              const first = grp.items[0];
+              const rowsHtml = grp.items
+                .map(
+                  (it) => `
+                  <div class="pending-row is-purchased">
+                    <div style="min-width: 0; flex: 1;">
+                      <div class="pending-item-title" style="font-weight: 600; font-size: 0.82rem; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.item)}</div>
+                    </div>
+                    <span class="badge badge-purchased" style="font-size:0.66rem;">${t("badge_purchased")}</span>
+                  </div>
+                `
+                )
+                .join("");
+              return `
+                <div class="ticket-purchased-group">
+                  <div class="ticket-purchased-header">
+                    <span>🧾 ${appState.lang === "en" ? "Receipt" : "Ticket"} (${grp.items.length}) · ${escapeHtml(formatPurchasedSub(first))}</span>
+                    ${
+                      admin
+                        ? `<button type="button" class="btn btn-danger btn-sm" onclick="handleUnmarkTicketGroup('${escapeAttr(grp.tid)}')" title="${appState.lang === "en" ? "Undo entire receipt" : "Deshacer ticket completo"}">❌</button>`
+                        : ""
+                    }
+                  </div>
+                  ${rowsHtml}
+                </div>
+              `;
+            }
+
+            const it = grp.items[0];
+            return `
               <div class="pending-row is-purchased">
                 <div style="min-width: 0; flex: 1;">
                   <div class="pending-item-title" style="font-weight: 600; font-size: 0.83rem; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.item)}</div>
@@ -1829,10 +2016,14 @@ function renderPendingLists() {
                     : ""
                 }
               </div>
-            `
-              )
-              .join("")
-          : "";
+            `;
+          })
+          .join("");
+
+        purchasedHtml =
+          `<div class="pending-section-divider">${purchasedDividerLabel(targetSbWeek, sbPurchasedItems.length)}</div>` +
+          blocks;
+      }
 
       sbContainer.innerHTML =
         (activeHtml ||
@@ -1944,7 +2135,7 @@ function renderSummaryTable() {
           ? `<span style="color:var(--text-muted); font-size:0.78rem;">${t("no_receipt")}</span>`
           : receipts
               .map((rFile, rIdx) => {
-                const ext = (rFile.split(".").pop() || "").toLowerCase();
+                const ext = getFileExt(rFile);
                 const icon = ext === "pdf" ? "📄" : "🖼️";
                 return `<button type="button" class="receipt-chip" onclick="openReceiptModal('${escapeAttr(rFile)}', '${escapeAttr(g.producto)}')">${icon} ${t("view_receipt_chip", rIdx + 1)}</button>`;
               })
@@ -2113,7 +2304,7 @@ window.openReceiptModal = function (fileRef, itemTitle) {
   subtitle.textContent = shortName;
 
   const url = getReceiptUrl(fileRef);
-  const ext = (shortName.split(".").pop() || "").toLowerCase();
+  const ext = getFileExt(shortName);
 
   if (ext === "pdf") {
     body.innerHTML = `
@@ -2569,6 +2760,90 @@ window.handleUnmarkPendingPurchase = async function (pendingId) {
   }
 };
 
+window.handleUnmarkTicketGroup = async function (ticketId) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
+  const items = (appState.pendingPurchases || []).filter((p) => {
+    const meta = parsePendingMeta(p.notes);
+    return meta.purchased && meta.ticket_id === ticketId;
+  });
+  if (items.length === 0) return;
+
+  const names = items.map((p) => p.item).join(", ");
+  const confirmMsg =
+    appState.lang === "en"
+      ? `Undo entire receipt (${items.length} items: ${names})? All linked expenses will be deleted, balance refunded, inventory reverted, and items returned to Pending.`
+      : `¿Deshacer el ticket completo (${items.length} productos: ${names})? Se eliminarán los gastos vinculados, se reintegrará el saldo, se revertirá el inventario y volverán a Compras Pendientes.`;
+  if (!confirm(confirmMsg)) return;
+
+  try {
+    let totalReverted = 0;
+    let deletedCount = 0;
+    for (const item of items) {
+      if (appState.backendMode === "fastapi") {
+        const res = await fetch(
+          `/api/pending/${item.id}/revert?week=${appState.selectedWeek}`,
+          { method: "POST" }
+        );
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          totalReverted += Number(data.reverted_inventory_qty || 0);
+          if (data.deleted_expense) deletedCount += 1;
+        }
+      } else {
+        const meta = parsePendingMeta(item.notes);
+        const targetWeek = Number(meta.week || appState.selectedWeek || appState.realCurrentWeek);
+        const gastos =
+          Number(targetWeek) === Number(appState.selectedWeek) && appState.weekData
+            ? appState.weekData.gastos || []
+            : await sbGetExpensesForWeek(targetWeek);
+
+        let targetExpense = null;
+        if (meta.expense_id) {
+          targetExpense = gastos.find((g) => Number(g.id) === Number(meta.expense_id)) || null;
+        }
+        if (!targetExpense) {
+          const cleanName = String(item.item || "").trim().toLowerCase();
+          const matches = gastos.filter(
+            (g) => String(g.producto || "").trim().toLowerCase() === cleanName
+          );
+          if (matches.length > 0) targetExpense = matches[matches.length - 1];
+        }
+
+        if (targetExpense) {
+          await sbDeleteExpense(targetExpense.id);
+          await sbAdjustGlobalBalance(Number(targetExpense.precio_usdt || 0));
+          deletedCount += 1;
+          try {
+            totalReverted += await sbRevertInventoryForExpense(
+              targetExpense.producto,
+              targetWeek
+            );
+          } catch (_) {}
+        }
+        await sbUnmarkPendingPurchased(item.id);
+      }
+    }
+
+    const invNote =
+      totalReverted > 0
+        ? appState.lang === "en"
+          ? `, -${totalReverted} inventory`
+          : `, -${totalReverted} inventario`
+        : "";
+    showToast(
+      appState.lang === "en"
+        ? `↩️ Receipt reverted (${items.length} items back to Pending${invNote}).`
+        : `↩️ Ticket revertido (${items.length} productos devueltos a Pendientes${invNote}).`
+    );
+    await loadState(appState.selectedWeek);
+  } catch (err) {
+    showToast(err.message || "Error al deshacer el ticket completo.", "error");
+  }
+};
+
 window.handleDeletePending = async function (pendingId) {
   if (appState.authenticated && !isAdmin()) {
     showToast(t("viewer_denied_toast"), "error");
@@ -2858,55 +3133,61 @@ async function buildClientSidePdfDoc() {
     const noExpMsg = isEn ? "No expenses recorded for this week." : "Sin gastos registrados en esta semana.";
     doc.text(noExpMsg, 50, y + 25);
   } else {
-    // Group expenses that share the exact same non-empty receipt URL(s)
-    const groups = [];
-    const keyToGroupIdx = new Map();
-    for (const g of gastos) {
-      const rKey = getExpenseReceiptKey(g);
-      if (rKey && keyToGroupIdx.has(rKey)) {
-        groups[keyToGroupIdx.get(rKey)].items.push(g);
-      } else {
-        if (rKey) keyToGroupIdx.set(rKey, groups.length);
-        groups.push({ rKey, items: [g] });
-      }
-    }
+    const groups = groupExpensesByTicket(gastos);
 
     let cardNumber = 0;
     for (const grp of groups) {
       cardNumber += 1;
       const items = grp.items;
-      const isMulti = items.length > 1;
+      const isMulti = grp.isMulti;
       const lead = items[0];
-      const rawRecs = Array.isArray(lead.facturas)
-        ? lead.facturas.filter(Boolean)
-        : lead.factura
-        ? [lead.factura]
-        : [];
-      const recs = rawRecs.slice(0, 2);
 
-      // Fetch up to 2 image attachments ONCE for the whole card/group
+      // Shared receipt URLs for multi-item tickets, or item's own URLs for single expenses
+      const rightUrls = isMulti
+        ? grp.sharedUrls.slice(0, 2)
+        : (grp.ownUrlsById[lead.id] || []).slice(0, 2);
+      const recs = rightUrls;
+
       const fetchedImages = [];
       for (const rFile of recs) {
-        const ext = (rFile.split(".").pop() || "").toLowerCase();
+        const ext = getFileExt(rFile);
         if (["jpg", "jpeg", "png", "webp"].includes(ext)) {
           const dataUrl = await fetchImageAsDataUrl(getReceiptUrl(rFile));
           if (dataUrl) fetchedImages.push(dataUrl);
         }
       }
 
-      const cardHeight = isMulti ? Math.max(122, 74 + items.length * 16) : 116;
+      // For multi-item tickets, also fetch optional per-item thumbnail (1 per item)
+      const ownThumbById = {};
+      let itemsRowsHeight = 0;
+      if (isMulti) {
+        for (const it of items) {
+          const ownList = grp.ownUrlsById[it.id] || [];
+          let thumb = null;
+          if (ownList.length > 0) {
+            const ext = getFileExt(ownList[0]);
+            if (["jpg", "jpeg", "png", "webp"].includes(ext)) {
+              thumb = await fetchImageAsDataUrl(getReceiptUrl(ownList[0]));
+            }
+          }
+          ownThumbById[it.id] = thumb;
+          itemsRowsHeight += thumb ? 42 : 18;
+        }
+      }
+
+      const cardHeight = isMulti ? Math.max(128, 76 + itemsRowsHeight) : 116;
       if (y + cardHeight > 745) {
         doc.addPage();
         y = 40;
       }
 
       // Draw outer expense/ticket card
-      doc.setDrawColor(209, 213, 219);
-      doc.setLineWidth(0.9);
+      doc.setDrawColor(isMulti ? 125 : 209, isMulti ? 211 : 213, isMulti ? 252 : 219);
+      doc.setLineWidth(isMulti ? 1.2 : 0.9);
       doc.setFillColor(255, 255, 255);
       doc.roundedRect(36, y, 540, cardHeight, 6, 6, "FD");
 
-      // Right-hand container for up to 2 photos
+      // Right-hand container for up to 2 shared/attached photos
       const splitX = 350;
       const rightW = 226;
       doc.setFillColor(249, 250, 251);
@@ -2925,37 +3206,54 @@ async function buildClientSidePdfDoc() {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(8.5);
         doc.setTextColor(3, 105, 161);
-        doc.text(t("ticket_pdf_header", items.length), leftX, y + 20);
+        doc.text(t("ticket_pdf_header", items.length), leftX, y + 19);
 
-        let iy = y + 36;
-        doc.setFontSize(9.5);
+        let iy = y + 32;
         for (const it of items) {
           const pv = Number(it.precio) || 0;
           const pu = Number(it.precio_usdt) || (r > 0 ? pv / r : 0);
-          doc.setFont("helvetica", "bold");
-          doc.setTextColor(17, 24, 39);
-          const itemLabel = `• ${String(it.producto || "").slice(0, 28)}`;
-          doc.text(itemLabel, leftX, iy);
-          doc.setFont("helvetica", "normal");
-          doc.setTextColor(75, 85, 99);
-          doc.text(`VES ${formatNum(pv)} ($${formatNum(pu)})`, 336, iy, { align: "right" });
-          iy += 16;
+          const thumb = ownThumbById[it.id];
+
+          if (thumb) {
+            try {
+              doc.addImage(thumb, "JPEG", leftX, iy - 4, 34, 34);
+            } catch (_) {}
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(9.5);
+            doc.setTextColor(17, 24, 39);
+            doc.text(String(it.producto || "").slice(0, 26), leftX + 42, iy + 9);
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(8.5);
+            doc.setTextColor(75, 85, 99);
+            doc.text(`VES ${formatNum(pv)} ($${formatNum(pu)})`, leftX + 42, iy + 22);
+            iy += 42;
+          } else {
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(9.5);
+            doc.setTextColor(17, 24, 39);
+            doc.text(`• ${String(it.producto || "").slice(0, 28)}`, leftX, iy + 4);
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(9);
+            doc.setTextColor(75, 85, 99);
+            doc.text(`VES ${formatNum(pv)} ($${formatNum(pu)})`, 336, iy + 4, { align: "right" });
+            iy += 18;
+          }
         }
 
         doc.setDrawColor(229, 231, 235);
-        doc.line(leftX, iy - 6, 336, iy - 6);
+        doc.line(leftX, iy + 2, 336, iy + 2);
 
         doc.setFont("helvetica", "bold");
         doc.setFontSize(9.5);
         doc.setTextColor(17, 24, 39);
-        doc.text(isEn ? "Ticket Total:" : "Total Ticket:", leftX, iy + 8);
+        doc.text(isEn ? "Ticket Total:" : "Total Ticket:", leftX, iy + 16);
         doc.setTextColor(4, 120, 87);
-        doc.text(`VES ${formatNum(totalVes)} ($${formatNum(totalUsdt)} USDT)`, 336, iy + 8, { align: "right" });
+        doc.text(`VES ${formatNum(totalVes)} ($${formatNum(totalUsdt)} USDT)`, 336, iy + 16, { align: "right" });
 
         doc.setFont("helvetica", "normal");
         doc.setFontSize(8.5);
         doc.setTextColor(107, 114, 128);
-        doc.text(`${isEn ? "Date:" : "Fecha:"} ${String(lead.fecha || "—")}`, leftX, iy + 24);
+        doc.text(`${isEn ? "Date:" : "Fecha:"} ${String(lead.fecha || "—")}`, leftX, iy + 30);
       } else {
         const g = lead;
         const pVes = Number(g.precio) || 0;
@@ -3448,14 +3746,20 @@ document.addEventListener("DOMContentLoaded", () => {
               throw new Error(err.detail || "Error guardando ticket en el servidor.");
             }
           } else {
-            // Upload receipt photo(s) ONCE and reuse the same URL(s) for every item
+            // Generate a unique ticket_id so all items stay grouped even with individual photos
+            const ticketId = cleaned.length > 1 ? `t_${Date.now()}` : "";
+
+            // Upload shared receipt photo(s) ONCE and tag with ?ticket=<id>
             const uploadedUrls = [];
             for (const item of appState.recordCompressedFiles) {
               const pubUrl = await sbUploadReceiptFile(
                 appState.selectedWeek,
                 item.file
               );
-              uploadedUrls.push(pubUrl);
+              const taggedUrl = ticketId
+                ? `${pubUrl}${pubUrl.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(ticketId)}`
+                : pubUrl;
+              uploadedUrls.push(taggedUrl);
             }
             const facturaStr =
               uploadedUrls.length > 0 ? uploadedUrls.join("|") : null;
@@ -3487,7 +3791,12 @@ document.addEventListener("DOMContentLoaded", () => {
               );
 
               if (it.resolve_pending_id !== undefined && it.resolve_pending_id !== null && String(it.resolve_pending_id) !== "") {
-                await sbMarkPendingPurchased(Number(it.resolve_pending_id), appState.selectedWeek);
+                await sbMarkPendingPurchased(
+                  Number(it.resolve_pending_id),
+                  appState.selectedWeek,
+                  null,
+                  ticketId || null
+                );
               }
 
               if (it.inv_qty > 0) {

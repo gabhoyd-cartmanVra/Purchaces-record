@@ -933,7 +933,7 @@ table.data-table tr:hover td {
 
 .multi-ticket-row {
   display: grid;
-  grid-template-columns: 1.4fr 115px 78px 135px auto;
+  grid-template-columns: 1.35fr 110px 72px 128px auto auto;
   gap: 8px;
   align-items: end;
   padding: 10px;
@@ -945,6 +945,34 @@ table.data-table tr:hover td {
 .multi-ticket-row .form-label {
   font-size: 0.7rem;
   margin-bottom: 4px;
+}
+
+.ticket-photo-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 9px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.ticket-photo-btn.has-file {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.badge-ticket {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-size: 0.68rem;
+  padding: 2px 6px;
+  margin-left: 6px;
 }
 
 .multi-ticket-total-bar {

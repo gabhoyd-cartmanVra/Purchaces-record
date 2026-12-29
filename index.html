@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261229f" />
+  <link rel="stylesheet" href="styles.css?v=20261229g" />
   <!-- Fallback libraries for static/GitHub Pages mode -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
@@ -442,6 +442,13 @@
             <select id="edit-select-expense" class="form-select"></select>
           </div>
 
+          <div id="edit-ticket-group-banner" class="funding-banner is-funded hidden" style="padding: 10px 14px; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+            <span id="edit-ticket-group-text" style="font-size: 0.84rem;"></span>
+            <button type="button" id="btn-delete-ticket-group" class="btn btn-danger btn-sm">
+              🗑️ <span data-i18n="btn_delete_ticket_group">Eliminar Ticket Completo</span>
+            </button>
+          </div>
+
           <form id="form-edit-expense">
             <div class="form-group">
               <label class="form-label" for="edit-expense-name" data-i18n="lbl_product_name">Insumo, Producto o Servicio</label>
@@ -683,6 +690,6 @@
   <!-- TOAST NOTIFICATIONS -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="script.js?v=20261229f"></script>
+  <script src="script.js?v=20261229g"></script>
 </body>
 </html>

@@ -395,6 +395,47 @@ class SupabaseRelationalGateway:
         res = requests.delete(url, headers=self._headers(), timeout=6)
         return res.status_code in (200, 204)
 
+    def revert_inventory_for_expense(self, item_name: str, week_num: int) -> int:
+        clean_name = (item_name or "").strip().lower()
+        if not clean_name:
+            return 0
+        logs = self.list_inventory_logs(200)
+        match_log = next(
+            (
+                lg
+                for lg in logs
+                if lg.get("action") == "in"
+                and int(lg.get("week_num") or -1) == int(week_num)
+                and (lg.get("item_name") or "").strip().lower() == clean_name
+            ),
+            None,
+        )
+        if not match_log:
+            return 0
+        revert_qty = max(0, int(match_log.get("qty") or 0))
+        if revert_qty <= 0:
+            return 0
+
+        items = self.list_inventory()
+        inv_item = next(
+            (
+                it
+                for it in items
+                if int(it.get("id", -1)) == int(match_log.get("item_id", -2))
+                or (it.get("name") or "").strip().lower() == clean_name
+            ),
+            None,
+        )
+        if inv_item:
+            new_qty = max(0, int(inv_item.get("quantity") or 0) - revert_qty)
+            inv_url = f"{self.base_url}/rest/v1/inventory?id=eq.{int(inv_item['id'])}"
+            headers = self._headers({"Content-Type": "application/json"})
+            requests.patch(inv_url, json={"quantity": new_qty}, headers=headers, timeout=6)
+
+        log_url = f"{self.base_url}/rest/v1/inventory_logs?id=eq.{int(match_log['id'])}"
+        requests.delete(log_url, headers=self._headers(), timeout=6)
+        return revert_qty
+
     # --- RECEIPT STORAGE (BUCKET recibos) ---
     def upload_receipt(self, filename: str, raw_bytes: bytes) -> str:
         mime_type, _ = mimetypes.guess_type(filename)
@@ -1465,11 +1506,24 @@ def api_delete_expense(week_num: int, expense_id: int):
     old_usdt = float(target.get("precio_usdt", 0.0))
     supabase_gw.delete_expense_by_id(expense_id)
 
+    reverted_qty = 0
+    try:
+        reverted_qty = supabase_gw.revert_inventory_for_expense(
+            target.get("producto", ""), week_num
+        )
+    except Exception:
+        pass
+
     # Refund the deleted expense back to Global Saldo Disponible
     new_global_avail = supabase_gw.adjust_global_available_balance(old_usdt)
 
     build_week_state(week_num, rate)
-    return {"ok": True, "deleted": target, "global_available_usdt": new_global_avail}
+    return {
+        "ok": True,
+        "deleted": target,
+        "reverted_inventory_qty": reverted_qty,
+        "global_available_usdt": new_global_avail,
+    }
 
 
 @app.get("/api/receipts/{filename:path}")

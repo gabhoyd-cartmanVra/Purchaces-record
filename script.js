@@ -172,6 +172,11 @@ const TRANSLATIONS = {
     ticket_selected_count: (n) => `${n} seleccionado${n === 1 ? "" : "s"}`,
     ticket_inv_qty_lbl: "Cant. Inv.",
     ticket_price_lbl: "Monto (VES)",
+    btn_delete_ticket_group: "Eliminar Ticket Completo",
+    ticket_badge: "🧾 Ticket",
+    ticket_group_banner: (n, names) =>
+      `🧾 Parte de un Ticket Múltiple (${n} productos): ${names}`,
+    ticket_pdf_header: (n) => `TICKET MÚLTIPLE · ${n} PRODUCTOS`,
     cat_drinks: "Bebidas",
     cat_snacks: "Snacks",
     cat_coffee: "Café / Cocina",
@@ -345,6 +350,11 @@ const TRANSLATIONS = {
     ticket_selected_count: (n) => `${n} selected`,
     ticket_inv_qty_lbl: "Inv. Qty",
     ticket_price_lbl: "Amount (VES)",
+    btn_delete_ticket_group: "Delete Entire Receipt",
+    ticket_badge: "🧾 Receipt",
+    ticket_group_banner: (n, names) =>
+      `🧾 Part of a Multi-Item Receipt (${n} items): ${names}`,
+    ticket_pdf_header: (n) => `MULTI-ITEM RECEIPT · ${n} ITEMS`,
     cat_drinks: "Drinks",
     cat_snacks: "Snacks",
     cat_coffee: "Coffee / Kitchen",
@@ -1025,6 +1035,66 @@ async function sbDeleteInventory(id) {
     }
   );
   if (!res.ok) throw new Error("Error al eliminar producto del inventario.");
+}
+
+async function sbRevertInventoryForExpense(itemName, weekNum) {
+  const cleanName = String(itemName || "").trim().toLowerCase();
+  if (!cleanName) return 0;
+  const logs = await sbListInventoryLogs(200);
+  const matchLog = logs.find(
+    (lg) =>
+      lg.action === "in" &&
+      Number(lg.week_num) === Number(weekNum) &&
+      String(lg.item_name || "").trim().toLowerCase() === cleanName
+  );
+  if (!matchLog) return 0;
+
+  const revertQty = Math.max(0, Number(matchLog.qty || 0));
+  if (revertQty <= 0) return 0;
+
+  const items = await sbListInventory();
+  const invItem = items.find(
+    (it) =>
+      Number(it.id) === Number(matchLog.item_id) ||
+      String(it.name || "").trim().toLowerCase() === cleanName
+  );
+  if (invItem) {
+    const newQty = Math.max(0, Number(invItem.quantity || 0) - revertQty);
+    await fetch(
+      `${NG_SUPABASE_URL}/rest/v1/inventory?id=eq.${Number(invItem.id)}`,
+      {
+        method: "PATCH",
+        headers: sbHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ quantity: newQty }),
+      }
+    );
+  }
+
+  await fetch(
+    `${NG_SUPABASE_URL}/rest/v1/inventory_logs?id=eq.${Number(matchLog.id)}`,
+    {
+      method: "DELETE",
+      headers: sbHeaders(),
+    }
+  );
+  return revertQty;
+}
+
+function getExpenseReceiptKey(g) {
+  const raw = Array.isArray(g && g.facturas)
+    ? g.facturas.filter(Boolean)
+    : g && g.factura
+    ? String(g.factura).split("|").map((s) => s.trim()).filter(Boolean)
+    : [];
+  return raw.join("|");
+}
+
+function getTicketGroupForExpense(expense, allGastos = null) {
+  const gastos = allGastos || (appState.weekData && appState.weekData.gastos) || [];
+  const key = getExpenseReceiptKey(expense);
+  if (!key) return [expense];
+  const group = gastos.filter((g) => getExpenseReceiptKey(g) === key);
+  return group.length > 1 ? group : [expense];
 }
 
 async function fetchLiveRateClient() {
@@ -1867,10 +1937,16 @@ function renderSummaryTable() {
               })
               .join("");
 
+      const group = getTicketGroupForExpense(g, gastos);
+      const groupBadge =
+        group.length > 1
+          ? `<span class="badge badge-ticket" title="${escapeAttr(group.map((x) => x.producto).join(", "))}">${t("ticket_badge")} (${group.length})</span>`
+          : "";
+
       return `
       <tr>
         <td class="mono">${idx + 1}</td>
-        <td style="font-weight: 600;">${escapeHtml(g.producto)}</td>
+        <td style="font-weight: 600;">${escapeHtml(g.producto)}${groupBadge}</td>
         <td class="mono">VES ${formatNum(pVes)}</td>
         <td class="mono" style="color: var(--accent-primary); font-weight: 600;">$${formatNum(pUsdt)} USDT</td>
         <td>${receiptsHtml}</td>
@@ -1947,6 +2023,22 @@ function populateEditFormForId(expenseId) {
         return `<button type="button" class="receipt-chip" onclick="openReceiptModal('${escapeAttr(rFile)}', '${escapeAttr(target.producto)}')">${t("view_curr_chip", i + 1, escapeHtml(shortName))}</button>`;
       })
       .join("");
+  }
+  const groupBanner = document.getElementById("edit-ticket-group-banner");
+  const groupText = document.getElementById("edit-ticket-group-text");
+  const groupDelBtn = document.getElementById("btn-delete-ticket-group");
+  const group = getTicketGroupForExpense(target, gastos);
+  if (groupBanner && groupText && groupDelBtn) {
+    if (group.length > 1) {
+      const names = group.map((x) => x.producto).join(", ");
+      groupText.textContent = t("ticket_group_banner", group.length, names);
+      const rKey = getExpenseReceiptKey(target);
+      groupDelBtn.onclick = () => window.handleDeleteTicketGroup(rKey);
+      groupBanner.classList.remove("hidden");
+    } else {
+      groupBanner.classList.add("hidden");
+      groupDelBtn.onclick = null;
+    }
   }
   updateLiveConversions();
 }
@@ -2120,6 +2212,10 @@ function renderMultiTicketRows() {
             ${buildCategoryOptionsHtml(row.inv_category || "General")}
           </select>
         </div>
+        <label class="btn btn-secondary btn-sm ticket-photo-btn ${row.itemFile ? "has-file" : ""}" title="${appState.lang === "en" ? "Optional individual photo for this item" : "Foto individual opcional para este producto"}">
+          ${row.itemFile ? "📷✓" : "📷"}
+          <input type="file" accept=".png,.jpg,.jpeg,.webp,image/*" class="hidden" onchange="handleMultiTicketItemFile(${idx}, this)" />
+        </label>
         <button type="button" class="btn btn-danger btn-sm" onclick="removeMultiTicketRow(${idx})" title="✕">✕</button>
       </div>
     `
@@ -2127,6 +2223,20 @@ function renderMultiTicketRows() {
     .join("");
   updateMultiTicketTotals();
 }
+
+window.handleMultiTicketItemFile = async function (idx, inputEl) {
+  const row = (appState.multiTicketItems || [])[idx];
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!row || !file) return;
+  try {
+    const compressed = await compressImageFile(file);
+    row.itemFile = compressed;
+    renderMultiTicketRows();
+    showToast(`📷 Foto adjuntada a "${row.producto}".`);
+  } catch (_) {
+    showToast("No se pudo procesar la imagen.", "error");
+  }
+};
 
 window.updateMultiTicketField = function (idx, field, value) {
   const row = (appState.multiTicketItems || [])[idx];
@@ -2395,25 +2505,97 @@ window.handleDeleteExpense = async function (expenseId) {
   }
 
   try {
+    let revertedQty = 0;
     if (appState.backendMode === "fastapi") {
       const res = await fetch(
         `/api/week/${appState.selectedWeek}/expenses/${expenseId}`,
         { method: "DELETE" }
       );
       if (!res.ok) throw new Error("No se pudo eliminar el gasto.");
+      const data = await res.json().catch(() => ({}));
+      revertedQty = Number(data.reverted_inventory_qty || 0);
     } else {
       const oldUsdt = Number(target.precio_usdt || 0);
       await sbDeleteExpense(expenseId);
       await sbAdjustGlobalBalance(oldUsdt);
+      try {
+        revertedQty = await sbRevertInventoryForExpense(
+          target.producto,
+          appState.selectedWeek
+        );
+      } catch (_) {}
     }
+    const invNote =
+      revertedQty > 0
+        ? appState.lang === "en"
+          ? ` (-${revertedQty} reverted from inventory)`
+          : ` (-${revertedQty} descontado del inventario)`
+        : "";
     showToast(
       appState.lang === "en"
-        ? `🗑️ Expense "${target.producto}" deleted and balance refunded.`
-        : `🗑️ Gasto "${target.producto}" eliminado y saldo reintegrado.`
+        ? `🗑️ Expense "${target.producto}" deleted and balance refunded${invNote}.`
+        : `🗑️ Gasto "${target.producto}" eliminado y saldo reintegrado${invNote}.`
     );
     await loadState(appState.selectedWeek);
   } catch (err) {
     showToast(err.message || "Error al eliminar gasto.", "error");
+  }
+};
+
+window.handleDeleteTicketGroup = async function (receiptKey) {
+  if (!isAdmin()) {
+    showToast(t("viewer_denied_toast"), "error");
+    return;
+  }
+  const gastos = (appState.weekData && appState.weekData.gastos) || [];
+  const group = gastos.filter((g) => getExpenseReceiptKey(g) === receiptKey);
+  if (group.length === 0) return;
+
+  const totalVes = group.reduce((acc, g) => acc + (Number(g.precio) || 0), 0);
+  const names = group.map((g) => g.producto).join(", ");
+  const msg =
+    appState.lang === "en"
+      ? `Delete entire receipt (${group.length} items: ${names} — VES ${formatNum(totalVes)})? Balance and inventory will be refunded.`
+      : `¿Eliminar el ticket completo (${group.length} productos: ${names} — VES ${formatNum(totalVes)})? Se reintegrará el saldo y se revertirá el inventario.`;
+  if (!confirm(msg)) return;
+
+  try {
+    let totalReverted = 0;
+    for (const g of group) {
+      if (appState.backendMode === "fastapi") {
+        const res = await fetch(
+          `/api/week/${appState.selectedWeek}/expenses/${g.id}`,
+          { method: "DELETE" }
+        );
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          totalReverted += Number(data.reverted_inventory_qty || 0);
+        }
+      } else {
+        await sbDeleteExpense(g.id);
+        await sbAdjustGlobalBalance(Number(g.precio_usdt || 0));
+        try {
+          totalReverted += await sbRevertInventoryForExpense(
+            g.producto,
+            appState.selectedWeek
+          );
+        } catch (_) {}
+      }
+    }
+    const invNote =
+      totalReverted > 0
+        ? appState.lang === "en"
+          ? ` (-${totalReverted} reverted from inventory)`
+          : ` (-${totalReverted} revertido del inventario)`
+        : "";
+    showToast(
+      appState.lang === "en"
+        ? `🗑️ Deleted receipt (${group.length} items) and refunded balance${invNote}.`
+        : `🗑️ Ticket eliminado (${group.length} productos) y saldo reintegrado${invNote}.`
+    );
+    await loadState(appState.selectedWeek);
+  } catch (err) {
+    showToast(err.message || "Error al eliminar el ticket completo.", "error");
   }
 };
 
@@ -2515,7 +2697,7 @@ async function buildClientSidePdfDoc() {
         165,
         26
       );
-      y += 36;
+      y += 46;
     } catch (_) {
       y += 10;
     }
@@ -2580,14 +2762,33 @@ async function buildClientSidePdfDoc() {
     const noExpMsg = isEn ? "No expenses recorded for this week." : "Sin gastos registrados en esta semana.";
     doc.text(noExpMsg, 50, y + 25);
   } else {
-    for (let i = 0; i < gastos.length; i++) {
-      const g = gastos[i];
-      const pVes = Number(g.precio) || 0;
-      const pUsdt = Number(g.precio_usdt) || (r > 0 ? pVes / r : 0);
-      const rawRecs = Array.isArray(g.facturas) ? g.facturas.filter(Boolean) : (g.factura ? [g.factura] : []);
+    // Group expenses that share the exact same non-empty receipt URL(s)
+    const groups = [];
+    const keyToGroupIdx = new Map();
+    for (const g of gastos) {
+      const rKey = getExpenseReceiptKey(g);
+      if (rKey && keyToGroupIdx.has(rKey)) {
+        groups[keyToGroupIdx.get(rKey)].items.push(g);
+      } else {
+        if (rKey) keyToGroupIdx.set(rKey, groups.length);
+        groups.push({ rKey, items: [g] });
+      }
+    }
+
+    let cardNumber = 0;
+    for (const grp of groups) {
+      cardNumber += 1;
+      const items = grp.items;
+      const isMulti = items.length > 1;
+      const lead = items[0];
+      const rawRecs = Array.isArray(lead.facturas)
+        ? lead.facturas.filter(Boolean)
+        : lead.factura
+        ? [lead.factura]
+        : [];
       const recs = rawRecs.slice(0, 2);
 
-      // Fetch up to 2 image attachments
+      // Fetch up to 2 image attachments ONCE for the whole card/group
       const fetchedImages = [];
       for (const rFile of recs) {
         const ext = (rFile.split(".").pop() || "").toLowerCase();
@@ -2597,13 +2798,13 @@ async function buildClientSidePdfDoc() {
         }
       }
 
-      const cardHeight = 116;
+      const cardHeight = isMulti ? Math.max(122, 74 + items.length * 16) : 116;
       if (y + cardHeight > 745) {
         doc.addPage();
         y = 40;
       }
 
-      // Draw outer expense card (recuadro individual por gasto)
+      // Draw outer expense/ticket card
       doc.setDrawColor(209, 213, 219);
       doc.setLineWidth(0.9);
       doc.setFillColor(255, 255, 255);
@@ -2617,77 +2818,135 @@ async function buildClientSidePdfDoc() {
       doc.setDrawColor(229, 231, 235);
       doc.line(splitX, y, splitX, y + cardHeight);
 
-      // Left side: expense details
       const leftX = 50;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(107, 114, 128);
-      const cardHeaderTxt = isEn ? `EXPENSE #${i + 1} · ITEM / SERVICE` : `GASTO #${i + 1} · INSUMO / SERVICIO`;
-      doc.text(cardHeaderTxt, leftX, y + 20);
+      if (isMulti) {
+        const totalVes = items.reduce((acc, it) => acc + (Number(it.precio) || 0), 0);
+        const totalUsdt = items.reduce(
+          (acc, it) => acc + (Number(it.precio_usdt) || (r > 0 ? (Number(it.precio) || 0) / r : 0)),
+          0
+        );
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(17, 24, 39);
-      const prodLines = doc.splitTextToSize(String(g.producto || (isEn ? "No description" : "Sin descripción")), 285);
-      doc.text(prodLines.slice(0, 2), leftX, y + 35);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.setTextColor(3, 105, 161);
+        doc.text(t("ticket_pdf_header", items.length), leftX, y + 20);
 
-      const detailsY = y + 64;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9.5);
-      doc.setTextColor(55, 65, 81);
-      doc.text(isEn ? "Amount (VES):" : "Monto (VES):", leftX, detailsY);
-      doc.setFont("helvetica", "normal");
-      doc.setTextColor(17, 24, 39);
-      doc.text(`VES ${formatNum(pVes)}`, leftX + 80, detailsY);
+        let iy = y + 36;
+        doc.setFontSize(9.5);
+        for (const it of items) {
+          const pv = Number(it.precio) || 0;
+          const pu = Number(it.precio_usdt) || (r > 0 ? pv / r : 0);
+          doc.setFont("helvetica", "bold");
+          doc.setTextColor(17, 24, 39);
+          const itemLabel = `• ${String(it.producto || "").slice(0, 28)}`;
+          doc.text(itemLabel, leftX, iy);
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(75, 85, 99);
+          doc.text(`VES ${formatNum(pv)} ($${formatNum(pu)})`, 336, iy, { align: "right" });
+          iy += 16;
+        }
 
-      doc.setFont("helvetica", "bold");
-      doc.setTextColor(55, 65, 81);
-      doc.text(isEn ? "Amount (USDT):" : "Monto (USDT):", leftX, detailsY + 18);
-      doc.setFont("helvetica", "bold");
-      doc.setTextColor(4, 120, 87);
-      doc.text(`$${formatNum(pUsdt)} USDT`, leftX + 80, detailsY + 18);
+        doc.setDrawColor(229, 231, 235);
+        doc.line(leftX, iy - 6, 336, iy - 6);
 
-      doc.setFont("helvetica", "bold");
-      doc.setTextColor(55, 65, 81);
-      doc.text(isEn ? "Date:" : "Fecha:", leftX, detailsY + 36);
-      doc.setFont("helvetica", "normal");
-      doc.setTextColor(75, 85, 99);
-      doc.text(String(g.fecha || "—"), leftX + 80, detailsY + 36);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9.5);
+        doc.setTextColor(17, 24, 39);
+        doc.text(isEn ? "Ticket Total:" : "Total Ticket:", leftX, iy + 8);
+        doc.setTextColor(4, 120, 87);
+        doc.text(`VES ${formatNum(totalVes)} ($${formatNum(totalUsdt)} USDT)`, 336, iy + 8, { align: "right" });
 
-      // Right side: render 1 or 2 photos cleanly side-by-side
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(107, 114, 128);
+        doc.text(`${isEn ? "Date:" : "Fecha:"} ${String(lead.fecha || "—")}`, leftX, iy + 24);
+      } else {
+        const g = lead;
+        const pVes = Number(g.precio) || 0;
+        const pUsdt = Number(g.precio_usdt) || (r > 0 ? pVes / r : 0);
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.setTextColor(107, 114, 128);
+        const cardHeaderTxt = isEn
+          ? `EXPENSE #${cardNumber} · ITEM / SERVICE`
+          : `GASTO #${cardNumber} · INSUMO / SERVICIO`;
+        doc.text(cardHeaderTxt, leftX, y + 20);
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(12);
+        doc.setTextColor(17, 24, 39);
+        const prodLines = doc.splitTextToSize(
+          String(g.producto || (isEn ? "No description" : "Sin descripción")),
+          285
+        );
+        doc.text(prodLines.slice(0, 2), leftX, y + 35);
+
+        const detailsY = y + 64;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9.5);
+        doc.setTextColor(55, 65, 81);
+        doc.text(isEn ? "Amount (VES):" : "Monto (VES):", leftX, detailsY);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(17, 24, 39);
+        doc.text(`VES ${formatNum(pVes)}`, leftX + 80, detailsY);
+
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(55, 65, 81);
+        doc.text(isEn ? "Amount (USDT):" : "Monto (USDT):", leftX, detailsY + 18);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(4, 120, 87);
+        doc.text(`$${formatNum(pUsdt)} USDT`, leftX + 80, detailsY + 18);
+
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(55, 65, 81);
+        doc.text(isEn ? "Date:" : "Fecha:", leftX, detailsY + 36);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(75, 85, 99);
+        doc.text(String(g.fecha || "—"), leftX + 80, detailsY + 36);
+      }
+
+      // Right side: render shared receipt photo(s) cleanly ONCE
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.5);
       doc.setTextColor(107, 114, 128);
-      const attHeaderTxt = isEn ? "ATTACHED RECEIPTS" : "COMPROBANTES ADJUNTOS";
-      doc.text(attHeaderTxt, splitX + (rightW / 2), y + 14, { align: "center" });
+      const attHeaderTxt = isMulti
+        ? isEn
+          ? "SHARED RECEIPT"
+          : "FACTURA COMPARTIDA"
+        : isEn
+        ? "ATTACHED RECEIPTS"
+        : "COMPROBANTES ADJUNTOS";
+      doc.text(attHeaderTxt, splitX + rightW / 2, y + 14, { align: "center" });
 
+      const imgTop = y + Math.max(20, (cardHeight - 86) / 2 + 4);
       if (fetchedImages.length === 2) {
         try {
-          doc.addImage(fetchedImages[0], "JPEG", splitX + 10, y + 20, 98, 86);
+          doc.addImage(fetchedImages[0], "JPEG", splitX + 10, imgTop, 98, 86);
         } catch (_) {}
         try {
-          doc.addImage(fetchedImages[1], "JPEG", splitX + 118, y + 20, 98, 86);
+          doc.addImage(fetchedImages[1], "JPEG", splitX + 118, imgTop, 98, 86);
         } catch (_) {}
       } else if (fetchedImages.length === 1) {
         try {
-          doc.addImage(fetchedImages[0], "JPEG", splitX + 46, y + 20, 134, 86);
+          doc.addImage(fetchedImages[0], "JPEG", splitX + 46, imgTop, 134, 86);
         } catch (_) {
           doc.setFont("helvetica", "italic");
           doc.setFontSize(8.5);
-          doc.text(isEn ? "Receipt attached" : "Adjunto registrado", splitX + (rightW / 2), y + 64, { align: "center" });
+          doc.text(isEn ? "Receipt attached" : "Adjunto registrado", splitX + rightW / 2, y + cardHeight / 2, { align: "center" });
         }
       } else if (recs.length > 0) {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(8.5);
         doc.setTextColor(75, 85, 99);
         const docMsg = isEn ? `Document attached (${recs.length})` : `Documento adjunto (${recs.length})`;
-        doc.text(docMsg, splitX + (rightW / 2), y + 64, { align: "center" });
+        doc.text(docMsg, splitX + rightW / 2, y + cardHeight / 2, { align: "center" });
       } else {
         doc.setFont("helvetica", "italic");
         doc.setFontSize(8.5);
         doc.setTextColor(156, 163, 175);
         const noAttMsg = isEn ? "No receipt attached" : "Sin comprobante adjunto";
-        doc.text(noAttMsg, splitX + (rightW / 2), y + 64, { align: "center" });
+        doc.text(noAttMsg, splitX + rightW / 2, y + cardHeight / 2, { align: "center" });
       }
 
       y += cardHeight + 12;
@@ -3113,12 +3372,22 @@ document.addEventListener("DOMContentLoaded", () => {
                   : 0;
               totalUsdt += pUsdt;
 
+              let itemFacturaStr = facturaStr;
+              if (it.itemFile && it.itemFile.file) {
+                const ownUrl = await sbUploadReceiptFile(
+                  appState.selectedWeek,
+                  it.itemFile.file
+                );
+                const combined = [...uploadedUrls, ownUrl].filter(Boolean);
+                itemFacturaStr = combined.length > 0 ? combined.join("|") : null;
+              }
+
               await sbInsertExpense(
                 appState.selectedWeek,
                 it.producto,
                 it.precio,
                 pUsdt,
-                facturaStr
+                itemFacturaStr
               );
 
               if (it.resolve_pending_id !== undefined && it.resolve_pending_id !== null && String(it.resolve_pending_id) !== "") {

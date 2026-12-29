@@ -487,6 +487,30 @@ function getISOWeekNumber() {
   return weekNo;
 }
 
+function getISOWeekYear(d = new Date()) {
+  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  return date.getUTCFullYear();
+}
+
+function getISOWeekDates(weekNum, isoYear = getISOWeekYear()) {
+  // Jan 4 is always inside ISO week 1
+  const jan4 = new Date(Date.UTC(isoYear, 0, 4));
+  const jan4Day = jan4.getUTCDay() || 7; // 1 (Mon) .. 7 (Sun)
+  const week1Monday = new Date(jan4);
+  week1Monday.setUTCDate(jan4.getUTCDate() - (jan4Day - 1));
+  const targetMonday = new Date(week1Monday);
+  targetMonday.setUTCDate(week1Monday.getUTCDate() + (Number(weekNum) - 1) * 7);
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const dt = new Date(targetMonday);
+    dt.setUTCDate(targetMonday.getUTCDate() + i);
+    days.push(dt);
+  }
+  return days;
+}
+
 function todayDateStr() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, "0");
@@ -1274,6 +1298,75 @@ function applyRolePermissions() {
 
   const actionsTh = document.getElementById("summary-actions-th");
   if (actionsTh) actionsTh.classList.toggle("hidden", !admin);
+}
+
+function renderWeekMiniCalendar() {
+  const container = document.getElementById("week-mini-calendar");
+  if (!container) return;
+  const weekNum = Number(appState.selectedWeek || appState.realCurrentWeek || getISOWeekNumber());
+  const days = getISOWeekDates(weekNum);
+  const isEn = appState.lang === "en";
+
+  const dayNames = isEn
+    ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    : ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+  const monthNames = isEn
+    ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    : ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  const first = days[0];
+  const last = days[6];
+  const fDay = first.getUTCDate();
+  const lDay = last.getUTCDate();
+  const fMon = monthNames[first.getUTCMonth()];
+  const lMon = monthNames[last.getUTCMonth()];
+  const fYear = first.getUTCFullYear();
+  const lYear = last.getUTCFullYear();
+
+  let rangeText = "";
+  if (fYear !== lYear) {
+    rangeText = isEn
+      ? `${fMon} ${fDay}, ${fYear} – ${lMon} ${lDay}, ${lYear}`
+      : `${fDay} ${fMon} ${fYear} – ${lDay} ${lMon} ${lYear}`;
+  } else if (fMon !== lMon) {
+    rangeText = isEn
+      ? `${fMon} ${fDay} – ${lMon} ${lDay}, ${lYear}`
+      : `${fDay} ${fMon} – ${lDay} ${lMon} ${lYear}`;
+  } else {
+    rangeText = isEn
+      ? `${fMon} ${fDay} – ${lDay}, ${lYear}`
+      : `${fDay} – ${lDay} ${lMon} ${lYear}`;
+  }
+
+  const cellsHtml = days
+    .map((dt, idx) => {
+      const y = dt.getUTCFullYear();
+      const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+      const d = String(dt.getUTCDate()).padStart(2, "0");
+      const key = `${y}-${m}-${d}`;
+      const isToday = key === todayKey;
+      const isWeekend = idx >= 5;
+      const cls = [
+        "week-cal-day",
+        isWeekend ? "is-weekend" : "",
+        isToday ? "is-today" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return `<div class="${cls}" title="${y}-${m}-${d}">
+        <span class="week-cal-day-name">${dayNames[idx]}</span>
+        <span class="week-cal-day-num">${dt.getUTCDate()}</span>
+      </div>`;
+    })
+    .join("");
+
+  container.innerHTML = `
+    <div class="week-cal-range">${rangeText}</div>
+    <div class="week-cal-grid">${cellsHtml}</div>
+  `;
 }
 
 function renderPublicConsumption() {

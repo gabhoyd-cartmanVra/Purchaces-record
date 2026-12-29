@@ -1240,6 +1240,7 @@ function renderAll() {
     el.textContent = `${wkWord} ${appState.selectedWeek}`;
   });
 
+  renderWeekMiniCalendar();
   renderPendingLists();
   renderPublicConsumption();
   renderInventoryTab();
